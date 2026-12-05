@@ -3,6 +3,30 @@
 These are options for review only. No packages were installed and no existing
 configuration or database files were changed.
 
+## Decision record (Phase B approval)
+
+- **SQLCipher:** deferred. Recommend OS-level full-disk encryption for now,
+  with the limitation that it does not protect an unlocked device or portable
+  backups copied elsewhere.
+- **Keyring:** deferred with SQLCipher; do not add the dependency until an
+  application-managed encryption key is approved.
+- **Fuzzing library:** declined. Use deterministic stdlib randomized tests
+  with fixed seeds.
+- **`pip-audit`:** CI only. Do not install or run it locally. The proposed CI
+  step must install it from the package index at workflow time and access its
+  advisory source; CI network availability remains required.
+- **Hash-pinned lockfile:** approved in principle, but do not generate it in
+  this phase because compilation and hash resolution require package-index
+  access. Proposed commands to review at the Phase B boundary:
+
+  ```powershell
+  python -m pip install pip-tools
+  pip-compile --generate-hashes --resolver=backtracking --output-file=requirements.lock requirements.txt
+  ```
+
+  These commands are not being run now. The generated file would be additive;
+  the existing `requirements.txt` would remain untouched.
+
 | Proposal | What it adds | Dependency or network need | Compatibility impact | Decision needed |
 |---|---|---|---|---|
 | SQLCipher | Encrypts the SQLite database while it is closed and in use, including chat text and indexes. | SQLCipher Python binding/native library; package installation and platform-specific builds. No runtime network needed. | Existing `sqlite3` files are not transparently readable; requires encrypted database creation or export/import migration. Backups and maintenance tools must use SQLCipher. | Approve SQLCipher packaging and a migration/rollback design, or prefer OS-level disk encryption. |
