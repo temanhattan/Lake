@@ -8,6 +8,7 @@ from .vector_index import create_vector_index
 from .semantic_search import SemanticSearch
 from .web import serve, Handler
 from .library import import_chats, NOW, parse_import_report
+from .backup import create_backup, restore_backup
 
 def seed(db):
     chats=[]
@@ -38,6 +39,12 @@ def backup(db,path):
     (out/"chats.json").write_text(json.dumps(export,ensure_ascii=False,indent=2),encoding="utf-8")
     print(f"Backup written to {out.resolve()}")
 
+
+def backup(db,path,overwrite=False):
+    out=create_backup(db,path,overwrite)
+    print(f"Backup written to {out}")
+    return out
+
 def doctor(cfg,db):
     checks=[]
     checks.append(("Python",sys.version.split()[0]+(" (OK)" if sys.version_info >= (3,11) else " (need 3.11+)")))
@@ -59,9 +66,18 @@ def main():
     command=args[0] if args else "serve"
     if command in {"doctor","diagnose"}:
         db=connect(cfg.db_path);doctor(cfg,db);db.close();return
-    db=connect(cfg.db_path)
+    if command=="restore":
+        if len(args)<2:raise SystemExit("Usage: python -m lake restore BACKUP_DIR [DB_PATH] [--overwrite]")
+        target=next((value for value in args[2:] if value!="--overwrite"),cfg.db_path)
+        result=restore_backup(args[1],target,overwrite="--overwrite" in args[2:])
+        print(f"Database restored to {result}");return
     if command=="backup":
-        backup(db,args[1] if len(args)>1 else "./backups"); db.close(); return
+        path=next((value for value in args[1:] if value!="--overwrite"),"./backups")
+        db=connect(cfg.db_path)
+        try:backup(db,path,overwrite="--overwrite" in args[1:])
+        finally:db.close()
+        return
+    db=connect(cfg.db_path)
     if command in {"import","import-folder"}:
         folder=Path(args[1] if len(args)>1 else cfg.import_folder)
         total={"added":0,"updated":0,"skipped":0,"failed":[]}
