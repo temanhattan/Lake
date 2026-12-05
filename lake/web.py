@@ -1,4 +1,4 @@
-import html, json, mimetypes, re, urllib.parse
+import html, io, json, mimetypes, re, tempfile, urllib.parse
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 from email.parser import BytesParser
@@ -8,6 +8,14 @@ from .library import (search, chat_detail, parse_import, import_chats, secret_wa
 from .welcome import welcome_tiles
 
 STATIC=Path(__file__).parent/"static"
+MAX_JSON_BODY_BYTES=1_000_000
+BODY_CHUNK_BYTES=64*1024
+
+
+class RequestBodyError(Exception):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status=status
 
 class Handler(BaseHTTPRequestHandler):
     db=None; config=None; jobs=None; embeddings=None; semantic=None
@@ -51,8 +59,34 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error":"Origin or Referer required"},403)
             return True
         return False
-    def _body(self):
-        n=int(self.headers.get("Content-Length",0)); return self.rfile.read(min(n,500_000_000))
+    def _content_length(self, path):
+        if self.headers.get("Transfer-Encoding"):
+            raise RequestBodyError(400,"Transfer-Encoding is not supported")
+        lengths=self.headers.get_all("Content-Length",[])
+        if not lengths:
+            raise RequestBodyError(411,"Content-Length is required")
+        if len(lengths)!=1:
+            raise RequestBodyError(400,"Duplicate Content-Length")
+        raw=lengths[0].strip()
+        if not raw or not raw.isascii() or not raw.isdecimal():
+            raise RequestBodyError(400,"Invalid Content-Length")
+        length=int(raw)
+        limit=self.config.max_import_bytes if path=="/api/import" else MAX_JSON_BODY_BYTES
+        if length>limit:
+            raise RequestBodyError(413,"Request body is too large")
+        return length
+    def _copy_body(self, output, length):
+        remaining=length
+        while remaining:
+            chunk=self.rfile.read(min(BODY_CHUNK_BYTES,remaining))
+            if not chunk:
+                raise RequestBodyError(400,"Request body ended before Content-Length bytes were received")
+            output.write(chunk)
+            remaining-=len(chunk)
+    def _read_small_body(self, length):
+        output=io.BytesIO()
+        self._copy_body(output,length)
+        return output.getvalue()
     def _attach_result_tags(self, rows):
         """Attach assigned tags to visible search results in one read-only query."""
         ids=[row.get("id",row.get("chat_id")) for row in rows]
@@ -142,18 +176,44 @@ class Handler(BaseHTTPRequestHandler):
         security_error=self._request_security_error(state_changing=True)
         if security_error:return security_error
         path=urllib.parse.urlsplit(self.path).path
+        try:
+            content_length=self._content_length(path)
+        except RequestBodyError as exc:
+            return self._json({"error":str(exc)},exc.status)
         if path=="/api/import":
-            raw=self._body(); ctype=self.headers.get("Content-Type","")
-            if "multipart/form-data" in ctype:
-                msg=BytesParser(policy=default).parsebytes((f"Content-Type: {ctype}\r\nMIME-Version: 1.0\r\n\r\n".encode()+raw))
-                items=[]
-                for part in msg.iter_parts():
-                    if part.get_filename(): items.append((part.get_filename(),part.get_payload(decode=True).decode("utf-8-sig",errors="replace")))
-                if not items:
-                    text=next((p.get_content() for p in msg.iter_parts() if p.get_content_disposition()!="attachment"),"")
-                    items=[("Pasted transcript.txt",text)]
-            else:
-                obj=json.loads(raw or b"{}"); items=[(obj.get("filename","Pasted transcript.txt"),obj.get("text",""))]
+            ctype=self.headers.get("Content-Type","")
+            try:
+                with tempfile.TemporaryFile(mode="w+b") as body_file:
+                    multipart="multipart/form-data" in ctype.lower()
+                    if multipart:
+                        if "\r" in ctype or "\n" in ctype:
+                            raise RequestBodyError(400,"Invalid Content-Type")
+                        body_file.write(f"Content-Type: {ctype}\r\nMIME-Version: 1.0\r\n\r\n".encode("ascii",errors="strict"))
+                    self._copy_body(body_file,content_length)
+                    body_file.seek(0)
+                    if multipart:
+                        msg=BytesParser(policy=default).parse(body_file)
+                        items=[]
+                        for part in msg.iter_parts():
+                            if part.get_filename():
+                                payload=part.get_payload(decode=True) or b""
+                                items.append((part.get_filename(),payload.decode("utf-8-sig",errors="replace")))
+                        if not items:
+                            text=next((p.get_content() for p in msg.iter_parts() if p.get_content_disposition()!="attachment"),"")
+                            items=[("Pasted transcript.txt",text)]
+                    else:
+                        if content_length:
+                            with io.TextIOWrapper(body_file,encoding="utf-8-sig") as stream:
+                                obj=json.load(stream)
+                        else:
+                            obj={}
+                        if not isinstance(obj,dict):
+                            raise RequestBodyError(400,"Import request must be a JSON object")
+                        items=[(str(obj.get("filename","Pasted transcript.txt")),str(obj.get("text","")))]
+            except RequestBodyError as exc:
+                return self._json({"error":str(exc)},exc.status)
+            except (ValueError,UnicodeError,LookupError) as exc:
+                return self._json({"error":f"Invalid import request: {exc}"},400)
             total={"added":0,"updated":0,"skipped":0,"failed":[]}
             for name,text in items:
                 try:
@@ -167,10 +227,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(total)
         if path=="/api/import-preview":
             try:
-                obj=json.loads(self._body() or b"{}")
+                obj=json.loads(self._read_small_body(content_length) or b"{}")
                 return self._json({"secret_warning":secret_warning(obj.get("text",""))})
             except Exception:return self._json({"error":"Invalid preview request"},400)
-        try: obj=json.loads(self._body() or b"{}")
+        try: obj=json.loads(self._read_small_body(content_length) or b"{}")
         except Exception: return self._json({"error":"Invalid JSON"},400)
         if path=="/api/embeddings/retry":
             if not self.embeddings:return self._json({"error":"Semantic search is not initialized"},503)
