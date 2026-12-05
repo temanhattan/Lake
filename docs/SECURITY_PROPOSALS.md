@@ -18,7 +18,7 @@ no user configuration or database files were modified.
   dependency job already runs `pip-audit` after installing development
   requirements; this phase does not run it locally.
 - **Repository guards:** implemented as a stdlib staged-path pre-commit hook
-  and a tracked-path CI check. Enable the hook for this checkout with
+  and a tracked-path CI check. The hook is enabled in this checkout with
   `git config core.hooksPath .githooks`.
 - **Session authentication:** implemented with a stdlib, one-time launch token
   exchanged for an HttpOnly, SameSite=Strict cookie. It is enabled by default
