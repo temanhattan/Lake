@@ -54,6 +54,7 @@ input,select,textarea{transition:border-color var(--duration-fast),box-shadow va
 #chat .message-user .role,#chat .message-user .role .meta{color:color-mix(in srgb,var(--paper) 78%,transparent)}
 #chat .message-user mark{background:#fff1b8;color:#28241a}
 #chat .message pre{font-family:var(--font-sans);font-size:var(--text-md);line-height:1.75}
+.palette-empty{padding:14px}
 #chat .message .codebox pre{font-family:ui-monospace,Consolas,monospace;font-size:var(--text-sm);line-height:1.6}
 #chat .message-user .codebox{border:1px solid rgba(255,255,255,.2)}
 @media(max-width:640px){#chat .reader-head{padding-top:18px}#chat>section:last-child>.message,#chat>section:last-child>.message-other{width:94%;padding:17px;border-radius:16px}#chat>section:last-child>.message-user{border-bottom-right-radius:5px}#chat>section:last-child>.message-assistant{border-bottom-left-radius:5px}#chat .message .role{align-items:flex-start}}

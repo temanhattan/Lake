@@ -2,6 +2,7 @@ import io
 import unittest
 from email.message import Message
 from html.parser import HTMLParser
+from pathlib import Path
 
 from lake.config import Config
 from lake.db import connect
@@ -18,6 +19,7 @@ class ShellAudit(HTMLParser):
         self.inline_scripts = []
         self.dangerous_attributes = []
         self.inline_styles = []
+        self.inline_style_blocks = []
         self.in_inline_script = False
 
     def handle_starttag(self, tag, attrs):
@@ -25,6 +27,8 @@ class ShellAudit(HTMLParser):
         if tag.lower() == "script" and "src" not in attrs:
             self.inline_scripts.append(tag)
             self.in_inline_script = True
+        if tag.lower() == "style":
+            self.inline_style_blocks.append(tag)
         for name, value in attrs.items():
             value = value or ""
             if name.lower().startswith("on"):
@@ -88,6 +92,17 @@ class SecurityHeaderTests(unittest.TestCase):
                 self.assertEqual(audit.inline_scripts, [])
                 self.assertEqual(audit.dangerous_attributes, [])
                 self.assertEqual(audit.inline_styles, [])
+                self.assertEqual(audit.inline_style_blocks, [])
+
+    def test_static_javascript_has_no_markup_style_attributes_or_css_text(self):
+        import re
+        static = Path(__file__).resolve().parents[1] / "lake" / "static"
+        for source_path in static.rglob("*.js"):
+            with self.subTest(path=source_path.name):
+                source = source_path.read_text(encoding="utf-8")
+                self.assertNotRegex(source, re.compile(r"\bstyle\s*=", re.IGNORECASE))
+                self.assertNotRegex(source, re.compile(r"\.setAttribute\s*\(\s*['\"]style['\"]", re.IGNORECASE))
+                self.assertNotRegex(source, re.compile(r"\bcssText\b", re.IGNORECASE))
 
     def test_headers_cover_api_static_and_application_errors(self):
         _, api_headers = self.get("/api/not-a-route")

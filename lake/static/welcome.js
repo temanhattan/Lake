@@ -48,7 +48,8 @@ function cardMarkup(tile, featured, index) {
   const sizePattern = ['square', 'wide', 'tall', 'square', 'wide', 'square', 'tall', 'square'];
   const size = featured ? 'featured' : sizePattern[index % sizePattern.length];
   const solidAccent = !featured && index % 6 === 3;
-  return `<button class="welcome-card welcome-card--${size}${featured ? ' is-featured' : ''}${solidAccent ? ' welcome-card--solid-accent' : ''}" type="button" data-chat-id="${esc(tile.id)}" data-hue="${hue}" aria-label="${esc(label)}" style="--tile-tone:${TILE_HUES[hue]};--reveal-index:${Math.min(index, 18)}">
+  const revealIndex = Math.min(index, 18);
+  return `<button class="welcome-card welcome-card--${size}${featured ? ' is-featured' : ''}${solidAccent ? ' welcome-card--solid-accent' : ''} welcome-card-reveal-${revealIndex}" type="button" data-chat-id="${esc(tile.id)}" data-hue="${hue}" aria-label="${esc(label)}" data-reveal-index="${revealIndex}">
     <span class="welcome-card__accent" aria-hidden="true"></span>
     <span class="welcome-card__head"><span class="welcome-card__project">${esc(tile.project || 'Lake library')}</span>${tile.model ? `<span class="welcome-card__model">${esc(tile.model)}</span>` : ''}</span>
     <span class="welcome-card__title">${title}</span>

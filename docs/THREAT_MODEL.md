@@ -107,16 +107,22 @@ plain HTTP loopback origin. The former inline theme bootstrap moved to
 `lake/static/theme-init.js` so it is allowed by `script-src 'self'`.
 
 The static HTML shells have no inline style attributes, inline event handlers,
-or `javascript:` URLs. Runtime JavaScript still creates inline style values
-that the exact `style-src 'self'` policy may block: `app.js:35` sets import
-button `minWidth`; `enhancements.js:16` emits a style attribute for the empty
-palette; `enhancements.js:18` emits inline SVG dimensions; `welcome.js:51` sets
-tile tone/reveal variables; and `welcome.js:248-250` sets welcome transition
-variables. No policy exception was added. Smallest fixes to review are: use a
-CSS class for the busy button and empty palette; SVG width/height attributes or
-classes for logo sizes; data attributes/classes and external CSS selectors for
-welcome tiles; and the Web Animations API for the welcome transition. Browser
-impact could not be verified here.
+or `javascript:` URLs. The flagged sites classify as follows:
+
+- `app.js:35` assigns `button.style.minWidth` from JavaScript. This is an
+  element.style property assignment (group a); it was left intact.
+- `welcome.js:248-250` calls `page.style.setProperty` from JavaScript. These
+  are element.style property assignments (group a); they were left intact.
+- `enhancements.js:16` previously emitted a literal style attribute for the
+  empty palette (group b). It now uses `.palette-empty` in external CSS.
+- `enhancements.js:18` previously emitted a literal style attribute for
+  design-system SVG dimensions (group b). It now uses SVG width/height
+  attributes.
+- `welcome.js:51` previously emitted a literal style attribute for tile hue
+  and reveal timing (group b). It now uses a data attribute, finite CSS hue
+  selectors, and reveal-delay classes in external CSS.
+
+No CSP exception was added. Browser behavior remains unverified.
 
 ### Phase B: loopback session authentication
 
@@ -150,6 +156,27 @@ Phase B now builds the feedback UI with DOM nodes and assigns feedback/loader
 labels through `textContent`, removing the latent interpolations. No
 `document.write`, `eval`, `new Function`, `outerHTML`, or `srcdoc` DOM sink was
 found in the static JavaScript.
+
+## Message-output redaction inventory
+
+- `/api/search` (keyword, semantic, and hybrid snippets plus card summaries),
+  `/api/chat/<id>`, `/api/welcome/tiles`, `/api/duplicates`, `/api/similar/<id>`,
+  project/filter JSON, and `/api/context/<job>` all pass through `Handler._json`,
+  which recursively applies `redact_tree` when `redact_secrets` is enabled.
+- `/api/card/<id>` POST context responses also use `_json`; generated context
+  job results use the same JSON wrapper when polled.
+- `/api/export/<id>` is the non-JSON HTTP exception: it applies `redact_text`
+  directly to the title and every message before writing Markdown.
+- MCP search snippets and summaries, cards, projects, and tags pass through
+  `_wrap`; context blocks and chat excerpts use `delimited`, which applies the
+  same shared patterns. The MCP output cap is applied after these transforms.
+- `lake/backup.py` intentionally preserves original text in the SQLite backup,
+  JSON export, and Markdown files; backups are the documented redaction
+  exception and should be protected as private data.
+
+The shared JSON-wrapper and direct export paths have regression tests. The
+complete output inventory is documented here because a source-level test cannot
+reliably infer whether a future arbitrary response field contains message text.
 
 ## Open questions
 
