@@ -141,6 +141,17 @@ class StoredXssTests(unittest.TestCase):
         self.assertNotIn("eval(", app + welcome + loader)
         self.assertNotIn("new Function", app + welcome + loader)
 
+    def test_feedback_global_is_written_with_text_content(self):
+        app = (ROOT / "lake" / "static" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("status.textContent=window.__lakeFeedback||''", app)
+        self.assertNotIn("(window.__lakeFeedback||'')+'</span>'", app)
+
+    def test_loader_label_is_written_as_text_not_html(self):
+        loader = (ROOT / "lake" / "static" / "lake-loader.js").read_text(encoding="utf-8")
+        self.assertIn("text.textContent=String(label)", loader)
+        self.assertNotIn("root.innerHTML", loader)
+        self.assertNotIn("this.style.cssText", loader)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -82,14 +82,13 @@ The static HTML shells have no inline style attributes, inline event handlers,
 or `javascript:` URLs. Runtime JavaScript still creates inline style values
 that the exact `style-src 'self'` policy may block: `app.js:35` sets import
 button `minWidth`; `enhancements.js:16` emits a style attribute for the empty
-palette; `enhancements.js:18` emits inline SVG dimensions; `lake-loader.js:4,11`
-sets loader CSS properties; `welcome.js:51` sets tile tone/reveal variables;
-and `welcome.js:248-250` sets welcome transition variables. No policy exception
-was added. Smallest fixes to review are: use a CSS class for the busy button and
-empty palette; SVG width/height attributes or classes for logo sizes; SVG
-presentation attributes plus size classes for loaders; data attributes/classes
-and external CSS selectors for welcome tiles; and the Web Animations API for
-the welcome transition. Browser impact could not be verified here.
+palette; `enhancements.js:18` emits inline SVG dimensions; `welcome.js:51` sets
+tile tone/reveal variables; and `welcome.js:248-250` sets welcome transition
+variables. No policy exception was added. Smallest fixes to review are: use a
+CSS class for the busy button and empty palette; SVG width/height attributes or
+classes for logo sizes; data attributes/classes and external CSS selectors for
+welcome tiles; and the Web Animations API for the welcome transition. Browser
+impact could not be verified here.
 
 ### Low: one static DOM sink interpolates an unset global without escaping
 
@@ -130,7 +129,9 @@ browser. Phase A source review found `innerHTML` at `app.js:18,24,26,29,30,32,38
 `app.js:18`, `app.js:26`, `app.js:29`, welcome empty-state markup, and static
 design/welcome templates is constant or escaped. Dynamic search, reader,
 duplicate, palette, and welcome-card fields are escaped in the reviewed paths.
-`app.js:55` and `lake-loader.js:5` are the latent exceptions above. No
+`app.js:55` and `lake-loader.js:5` were the Phase A latent exceptions above.
+Phase B now builds the feedback UI with DOM nodes and assigns feedback/loader
+labels through `textContent`, removing both interpolations. No
 `document.write`, `eval`, `new Function`, `outerHTML`, or `srcdoc` DOM sink was
 found in the static JavaScript.
 
