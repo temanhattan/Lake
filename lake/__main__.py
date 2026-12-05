@@ -7,7 +7,7 @@ from .embeddings import EmbeddingQueue
 from .vector_index import create_vector_index
 from .semantic_search import SemanticSearch
 from .web import serve, Handler
-from .library import import_chats, NOW, parse_import
+from .library import import_chats, NOW, parse_import_report
 
 def seed(db):
     chats=[]
@@ -66,8 +66,11 @@ def main():
         folder=Path(args[1] if len(args)>1 else cfg.import_folder)
         total={"added":0,"updated":0,"skipped":0,"failed":[]}
         for file in folder.rglob("*"):
-            if not file.is_file() or file.suffix.lower() not in {".json",".md",".txt"}: continue
-            try: report=import_chats(db,parse_import(file.name,file.read_text(encoding="utf-8-sig")))
+            if not file.is_file() or file.suffix.lower() not in {".json",".md",".txt",".zip"}: continue
+            try:
+                if file.stat().st_size > cfg.max_import_bytes: raise ValueError("Import file is too large")
+                chats, failures=parse_import_report(file.name,file.read_bytes())
+                report=import_chats(db,chats); report["failed"][:0]=failures
             except Exception as exc: report={"added":0,"updated":0,"skipped":0,"failed":[{"title":file.name,"reason":str(exc)}]}
             for key in ("added","updated","skipped"): total[key]+=report[key]
             total["failed"].extend(report["failed"])

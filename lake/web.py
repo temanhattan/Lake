@@ -4,7 +4,7 @@ from pathlib import Path
 from http.cookies import SimpleCookie, CookieError
 from email.parser import BytesParser
 from email.policy import default
-from .library import (search, chat_detail, parse_import, import_chats, secret_warning,
+from .library import (search, chat_detail, parse_import, parse_import_report, import_chats, secret_warning,
                       context_block, estimate_tokens, reindex_chat, NOW)
 from .welcome import welcome_tiles
 
@@ -274,7 +274,7 @@ class Handler(BaseHTTPRequestHandler):
                         for part in msg.iter_parts():
                             if part.get_filename():
                                 payload=part.get_payload(decode=True) or b""
-                                items.append((part.get_filename(),payload.decode("utf-8-sig",errors="replace")))
+                                items.append((part.get_filename(),payload))
                         if not items:
                             text=next((p.get_content() for p in msg.iter_parts() if p.get_content_disposition()!="attachment"),"")
                             items=[("Pasted transcript.txt",text)]
@@ -294,9 +294,9 @@ class Handler(BaseHTTPRequestHandler):
             total={"added":0,"updated":0,"skipped":0,"failed":[]}
             for name,text in items:
                 try:
-                    chats=parse_import(name,text); report=import_chats(self.db,chats)
+                    chats, parse_failures=parse_import_report(name,text); report=import_chats(self.db,chats)
                     for k in ("added","updated","skipped"): total[k]+=report[k]
-                    total["failed"].extend(report["failed"])
+                    total["failed"].extend(parse_failures); total["failed"].extend(report["failed"])
                     for chat_id in report.get("queued",[]): self.jobs.enqueue(chat_id)
                     if self.embeddings:
                         for chat_id in report.get("changed",[]):self.embeddings.enqueue_chat(chat_id)

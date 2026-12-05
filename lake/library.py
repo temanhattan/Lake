@@ -1,5 +1,6 @@
 """Application-independent operations for chats, imports, search, and context."""
-import hashlib, json, re, secrets, math
+import hashlib, json, re, secrets, math, io, zipfile, unicodedata
+from pathlib import PurePosixPath, PureWindowsPath
 from datetime import datetime, timezone
 from .parsers import chatgpt, claude
 from .parsers.common import manual_messages
@@ -18,6 +19,11 @@ def import_chats(db, chats):
     report = {"added": 0, "updated": 0, "skipped": 0, "failed": [], "queued": [], "changed": []}
     for chat in chats:
         try:
+            if not isinstance(chat, dict):
+                raise ValueError("Conversation must be an object")
+            _validate_import_value(chat)
+            if not isinstance(chat.get("messages", []), list) or len(chat.get("messages", [])) > MAX_IMPORT_MESSAGES:
+                raise ValueError("Conversation contains too many or invalid messages")
             if not chat.get("messages"):
                 report["skipped"] += 1; continue
             digest = content_hash(chat)
@@ -57,7 +63,7 @@ def import_chats(db, chats):
             db.commit()
             if chat_id not in report["changed"]:report["changed"].append(chat_id)
         except Exception as exc:
-            db.rollback(); report["failed"].append({"title": chat.get("title", "Untitled"), "reason": str(exc)})
+            db.rollback(); report["failed"].append({"title": str(chat.get("title", "Untitled"))[:200] if isinstance(chat,dict) else "Invalid conversation", "reason": str(exc)[:500]})
     return report
 
 
@@ -75,11 +81,39 @@ def reindex_chat(db, chat_id):
                    (chat_id, row["title"], c["problem"], c["environment"], c["solution_steps"], c["result"], c["caveats"]))
 
 
-def parse_import(filename, raw):
+MAX_IMPORT_MESSAGES = 100_000
+MAX_IMPORT_STRING = 2_000_000
+MAX_JSON_DEPTH = 80
+MAX_ZIP_ENTRIES = 100
+MAX_ZIP_TOTAL = 50_000_000
+MAX_ZIP_RATIO = 100
+
+
+def _validate_import_value(value, depth=0):
+    if depth > MAX_JSON_DEPTH:
+        raise ValueError("Import nesting is too deep")
+    if isinstance(value, str):
+        if len(value) > MAX_IMPORT_STRING:
+            raise ValueError("An imported text field is too large")
+        for char in value:
+            code = ord(char)
+            if code == 0 or 0xD800 <= code <= 0xDFFF or (unicodedata.category(char) == "Cf" and char not in "\u200c\u200d"):
+                raise ValueError("Import contains unsupported control or Unicode characters")
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            _validate_import_value(key, depth + 1)
+            _validate_import_value(item, depth + 1)
+    elif isinstance(value, list):
+        for item in value:
+            _validate_import_value(item, depth + 1)
+
+
+def _parse_import_text(filename, raw):
     ext = filename.lower().rsplit(".", 1)[-1] if "." in filename else ""
     if ext == "json":
         try: data = json.loads(raw)
         except json.JSONDecodeError as exc: raise ValueError(f"Malformed JSON: {exc}") from exc
+        _validate_import_value(data)
         if isinstance(data, dict) and ("mapping" in data or "conversations" in data and data.get("format") == "chatgpt"):
             return chatgpt.parse(data)
         if isinstance(data, list) and data and isinstance(data[0], dict) and "mapping" in data[0]:
@@ -94,6 +128,80 @@ def parse_import(filename, raw):
         return claude.parse(data)
     title = filename.rsplit(".", 1)[0] or "Imported transcript"
     return [{"source": "manual", "source_id": "", "title": title, "messages": manual_messages(raw)}]
+
+
+def parse_import_report(filename, raw):
+    """Parse a bounded synthetic or user supplied export; skip malformed chats individually."""
+    if isinstance(raw, bytes):
+        if filename.lower().endswith(".zip"):
+            try:
+                archive = zipfile.ZipFile(io.BytesIO(raw))
+                infos = archive.infolist()
+                if len(infos) > MAX_ZIP_ENTRIES:
+                    raise ValueError("Archive contains too many files")
+                total = 0
+                chats = []; failures = []
+                for info in infos:
+                    posix, windows = PurePosixPath(info.filename), PureWindowsPath(info.filename)
+                    if posix.is_absolute() or windows.is_absolute() or ".." in posix.parts or ".." in windows.parts or windows.drive:
+                        raise ValueError("Archive contains an unsafe path")
+                    total += info.file_size
+                    if total > MAX_ZIP_TOTAL or info.file_size > 0 and info.file_size / max(1, info.compress_size) > MAX_ZIP_RATIO:
+                        raise ValueError("Archive exceeds import expansion limits")
+                    if info.is_dir() or PurePosixPath(info.filename).suffix.lower() not in {".json", ".md", ".txt"}:
+                        continue
+                    parsed, errors = parse_import_report(PurePosixPath(info.filename).name, archive.read(info))
+                    chats.extend(parsed); failures.extend(errors)
+                return chats, failures
+            except zipfile.BadZipFile as exc:
+                raise ValueError("Malformed ZIP archive") from exc
+        raw = raw.decode("utf-8-sig", errors="strict")
+    if not isinstance(raw, str):
+        raise ValueError("Import content must be text")
+    if len(raw) > MAX_ZIP_TOTAL:
+        raise ValueError("Import file is too large")
+    if filename.lower().endswith(".json"):
+        try:
+            source_data = json.loads(raw)
+            candidates = source_data.get("conversations", [source_data]) if isinstance(source_data, dict) else source_data
+            if isinstance(candidates, list) and len(candidates) > 1 and any(isinstance(x, dict) and ("mapping" in x or "chat_messages" in x or "messages" in x) for x in candidates):
+                valid, failed = [], []
+                for i, candidate in enumerate(candidates):
+                    try:
+                        _validate_import_value(candidate)
+                        if not isinstance(candidate, dict): raise ValueError("Conversation must be an object")
+                        parsed = chatgpt.parse([candidate]) if "mapping" in candidate else claude.parse([candidate])
+                        for chat in parsed:
+                            _validate_import_value(chat)
+                            if len(chat.get("messages", [])) > MAX_IMPORT_MESSAGES: raise ValueError("Conversation contains too many messages")
+                            valid.append(chat)
+                    except (ValueError, TypeError, AttributeError) as exc:
+                        failed.append({"title": str(candidate.get("title", candidate.get("name", f"Conversation {i+1}")))[:200] if isinstance(candidate, dict) else f"Conversation {i+1}", "reason": str(exc)[:500]})
+                return valid, failed
+        except json.JSONDecodeError:
+            pass
+    try:
+        chats = _parse_import_text(filename, raw)
+    except (ValueError, TypeError) as exc:
+        return [], [{"title": filename[:200], "reason": str(exc)}]
+    valid, failed = [], []
+    for index, chat in enumerate(chats):
+        try:
+            if len(chat.get("messages", [])) > MAX_IMPORT_MESSAGES:
+                raise ValueError("Conversation contains too many messages")
+            _validate_import_value(chat)
+            valid.append(chat)
+        except (ValueError, TypeError) as exc:
+            failed.append({"title": str(chat.get("title", f"Conversation {index + 1}"))[:200], "reason": str(exc)})
+    return valid, failed
+
+
+def parse_import(filename, raw):
+    """Compatibility wrapper returning valid chats; use parse_import_report for diagnostics."""
+    chats, failures = parse_import_report(filename, raw)
+    if not chats and failures:
+        raise ValueError(failures[0]["reason"])
+    return chats
 
 
 def search(db, query="", filters=None, sort="relevance", limit=100, offset=0):
