@@ -24,7 +24,7 @@ class RequestLimitTests(unittest.TestCase):
     def setUp(self):
         self.handler = object.__new__(Handler)
         self.handler.db = connect(":memory:")
-        self.handler.config = Config(max_import_bytes=8)
+        self.handler.config = Config(max_import_bytes=8, session_auth=False)
         self.handler.semantic = None
         self.handler.jobs = type("Jobs", (), {"enqueue": lambda *args, **kwargs: None})()
         self.handler.embeddings = None

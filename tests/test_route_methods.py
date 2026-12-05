@@ -53,7 +53,7 @@ class RouteMethodTests(unittest.TestCase):
     def make_handler(self, db_path=":memory:", managed=False):
         h = object.__new__(Handler)
         h.db = None if managed else connect(db_path)
-        h.config = Config(db_path=db_path)
+        h.config = Config(db_path=db_path, session_auth=False)
         h.jobs = type("Jobs", (), {
             "context_results": {},
             "progress": lambda self, db: {"active": None, "queued": [], "pending": 0},

@@ -111,13 +111,19 @@ imported fields are not passed there in the inspected paths. Reproduction for
 review: call `lakeLoader({label: '<img src=x onerror=alert(1)>'})` in a page
 context. Convert this template to DOM text construction or escape the label.
 
-### Low: loopback access has no session authentication
+### Phase B: loopback session authentication
 
-Host and Origin checks constrain browser requests but there is no per-session
-token. A local process that can reach the loopback port can issue requests as
-the current user. Reproduction: make a request from another process to
-`http://127.0.0.1:8765` with an allowed Host header. The local-only design
-reduces exposure but does not isolate same-user processes.
+By default, `lake serve` prints a one-time URL containing a random launch
+token. The first valid visit exchanges it for a separate random, HttpOnly,
+SameSite=Strict session cookie and redirects to `/`; `/api/` routes require
+that cookie and use constant-time comparison. `session_auth = false` disables
+this compatibility guard. This reduces access by other OS users and
+browser-based attackers that cannot read the launch URL or cookie. It does not
+defend against malware running as the same user, which can inspect the
+terminal/browser process or use the user's existing browser session. The
+launch URL contains a short-lived bearer secret until used, so avoid sharing
+terminal output. The cookie is session-scoped and plain HTTP loopback means it
+does not use the `Secure` attribute.
 
 ## Stored-XSS review coverage
 

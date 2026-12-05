@@ -43,7 +43,7 @@ class SecurityHeaderTests(unittest.TestCase):
     def setUp(self):
         self.handler = object.__new__(Handler)
         self.handler.db = connect(":memory:")
-        self.handler.config = Config()
+        self.handler.config = Config(session_auth=False)
         self.handler.semantic = None
         self.handler.jobs = type("Jobs", (), {"context_results": {}})()
         self.handler.embeddings = None

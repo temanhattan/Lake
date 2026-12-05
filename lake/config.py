@@ -37,6 +37,7 @@ class Config:
     context_target_tokens: int = 500
     secret_scan: bool = True
     max_import_bytes: int = 50_000_000
+    session_auth: bool = True
     mcp_redact_secrets: bool = True
     mcp_allowed_projects: list = None
     mcp_audit_log: str = None
@@ -75,6 +76,8 @@ def load_config(path="config.toml"):
         raise ValueError("num_ctx must be an integer of at least 4096")
     if not isinstance(config.max_import_bytes,int) or not 1 <= config.max_import_bytes <= 500_000_000:
         raise ValueError("max_import_bytes must be between 1 and 500000000")
+    if not isinstance(config.session_auth,bool):
+        raise ValueError("session_auth must be true or false")
     if not isinstance(config.card_chunk_tokens,int) or config.card_chunk_tokens<256 or config.card_chunk_tokens>=config.num_ctx:
         raise ValueError("card_chunk_tokens must be at least 256 and smaller than num_ctx")
     if config.mcp_allowed_projects is not None and (not isinstance(config.mcp_allowed_projects,list) or any(not isinstance(x,str) for x in config.mcp_allowed_projects)):

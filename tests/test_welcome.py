@@ -15,7 +15,7 @@ class WelcomeEndpointTests(unittest.TestCase):
         clear_secret_scan_cache()
         self.handler = object.__new__(Handler)
         self.handler.db = connect(":memory:")
-        self.handler.config = Config()
+        self.handler.config = Config(session_auth=False)
         self.handler.semantic = None
         self.handler.embeddings = None
         self.handler.jobs = None

@@ -86,8 +86,11 @@ lake import .\path\to\export
 lake serve
 ```
 
-Open <http://127.0.0.1:8765>. You can also import an export from **Import** in
-the browser. For Ollama setup and configuration options, see
+Open the one-time launch URL printed by `lake serve`; it exchanges its launch
+token for a local HttpOnly session cookie and redirects to the clean URL. You
+can also import an export from **Import** in the browser. Set `session_auth =
+false` in `config.toml` only when a compatible unauthenticated local client is
+needed. For Ollama setup and configuration options, see
 [docs/ollama.md](docs/ollama.md).
 
 For a source checkout:

@@ -1,6 +1,7 @@
-import html, io, json, mimetypes, re, tempfile, urllib.parse
+import html, io, json, mimetypes, re, secrets, tempfile, threading, urllib.parse
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
+from http.cookies import SimpleCookie, CookieError
 from email.parser import BytesParser
 from email.policy import default
 from .library import (search, chat_detail, parse_import, import_chats, secret_warning,
@@ -19,6 +20,8 @@ class RequestBodyError(Exception):
 
 class Handler(BaseHTTPRequestHandler):
     db=None; config=None; jobs=None; embeddings=None; semantic=None
+    bootstrap_token=None; session_cookie_token=None; bootstrap_consumed=False
+    bootstrap_lock=threading.Lock()
     def setup(self):
         super().setup()
         self.db=None
@@ -70,6 +73,41 @@ class Handler(BaseHTTPRequestHandler):
             return parsed.scheme in {"http","https"} and parsed.hostname in {"localhost","127.0.0.1"} and parsed.port in {None,self.config.port}
         except ValueError:
             return False
+    def _api_auth_error(self, path):
+        if not self.config.session_auth or not path.startswith("/api/"):
+            return False
+        cookie=SimpleCookie()
+        try: cookie.load(self.headers.get("Cookie",""))
+        except CookieError: pass
+        supplied=cookie.get("lake_session")
+        expected=type(self).session_cookie_token
+        try:
+            valid=bool(supplied and expected and secrets.compare_digest(supplied.value,expected))
+        except TypeError:
+            valid=False
+        if valid:return False
+        self._json({"error":"Session authentication required"},401)
+        return True
+    def _exchange_bootstrap_token(self, query):
+        supplied=query.get("lake_token",[""])[0]
+        expected=type(self).bootstrap_token
+        lock=type(self).bootstrap_lock
+        if not supplied or not expected:return False
+        with lock:
+            try: valid=secrets.compare_digest(supplied,expected)
+            except TypeError: valid=False
+            if not valid or type(self).bootstrap_consumed:
+                self._json({"error":"Launch token is invalid or already used"},403)
+                return True
+            type(self).bootstrap_consumed=True
+        cookie=type(self).session_cookie_token
+        self._security_headers_added=False
+        self.send_response(303)
+        self.send_header("Location","/")
+        self.send_header("Set-Cookie",f"lake_session={cookie}; Path=/; HttpOnly; SameSite=Strict")
+        self.send_header("Content-Length","0")
+        self._add_security_headers();self.end_headers()
+        return True
     def _request_security_error(self, state_changing=False):
         host=self.headers.get("Host","")
         try:
@@ -145,8 +183,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         security_error=self._request_security_error()
         if security_error:return security_error
-        self._ensure_db(True)
         u=urllib.parse.urlsplit(self.path); path=u.path; q=urllib.parse.parse_qs(u.query)
+        if self.config.session_auth and path in {"/","/welcome","/design-system"} and "lake_token" in q:
+            return self._exchange_bootstrap_token(q)
+        if self._api_auth_error(path):return
+        self._ensure_db(True)
         if path in {"/","/welcome","/design-system"}:
             page=(STATIC/"index.html").read_text(encoding="utf-8")
             page=page.replace('content="width=device-width,initial-scale=1"','content="width=device-width,initial-scale=1,viewport-fit=cover"')
@@ -209,8 +250,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         security_error=self._request_security_error(state_changing=True)
         if security_error:return security_error
-        self._ensure_db(False)
         path=urllib.parse.urlsplit(self.path).path
+        if self._api_auth_error(path):return
+        self._ensure_db(False)
         try:
             content_length=self._content_length(path)
         except RequestBodyError as exc:
@@ -334,6 +376,17 @@ class Handler(BaseHTTPRequestHandler):
 def serve(db,config,jobs):
     Handler.db,Handler.config,Handler.jobs=db,config,jobs
     host="127.0.0.1" # Local-only binding is a privacy invariant.
+    if config.session_auth:
+        with Handler.bootstrap_lock:
+            Handler.bootstrap_token=secrets.token_urlsafe(32)
+            Handler.session_cookie_token=secrets.token_urlsafe(32)
+            Handler.bootstrap_consumed=False
+        launch_url=f"http://{host}:{config.port}/?lake_token={Handler.bootstrap_token}"
+    else:
+        Handler.bootstrap_token=None
+        Handler.session_cookie_token=None
+        Handler.bootstrap_consumed=False
+        launch_url=f"http://{host}:{config.port}/"
     server=ThreadingHTTPServer((host,config.port),Handler)
-    print(f"Lake is ready at http://{host}:{config.port}")
+    print(f"Lake is ready at {launch_url}")
     server.serve_forever()

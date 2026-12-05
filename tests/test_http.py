@@ -6,7 +6,7 @@ from lake.web import Handler
 
 class HttpHandlerTests(unittest.TestCase):
     def setUp(self):
-        self.h=object.__new__(Handler); self.h.db=connect(":memory:"); self.h.config=Config();self.h.semantic=None;self.h.embeddings=None
+        self.h=object.__new__(Handler); self.h.db=connect(":memory:"); self.h.config=Config(session_auth=False);self.h.semantic=None;self.h.embeddings=None
         self.h.jobs=type("Jobs",(),{"enqueue":lambda *a,**k:None,"enqueue_context":lambda *a,**k:"job","context_results":{}})()
         self.h.headers=Message(); self.h.headers["Host"]="127.0.0.1:8765"; self.h.headers["Origin"]="http://127.0.0.1:8765"; self.h.wfile=io.BytesIO(); self.h.rfile=io.BytesIO()
         self.h.send_response=lambda *a:None; self.h.send_header=lambda *a:None; self.h.end_headers=lambda *a:None

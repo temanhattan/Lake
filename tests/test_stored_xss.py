@@ -28,7 +28,7 @@ class StoredXssTests(unittest.TestCase):
         self.db = connect(":memory:")
         self.handler = object.__new__(Handler)
         self.handler.db = self.db
-        self.handler.config = Config(db_path=":memory:", secret_scan=False)
+        self.handler.config = Config(db_path=":memory:", secret_scan=False, session_auth=False)
         self.handler.semantic = None
         self.handler.embeddings = None
         self.handler.jobs = type("Jobs", (), {"enqueue": lambda *args, **kwargs: None})()
