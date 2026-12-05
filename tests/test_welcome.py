@@ -117,6 +117,9 @@ class WelcomeEndpointTests(unittest.TestCase):
         old_hash = db.execute("SELECT content_hash FROM chats WHERE id='invalidate-0'").fetchone()[0]
         self.get_tiles()
         self.assertIn(old_hash, _SECRET_SCAN_CACHE)
+        # The direct handler fixture reuses one connection; production opens a
+        # separate writable connection for POST requests.
+        db.execute("PRAGMA query_only=OFF")
         updated = {"source": "fixture", "source_id": "stable-id", "title": "Updated note",
                    "model_used": "GPT-4.1", "created_at": "2026-10-20", "updated_at": "2026-10-21",
                    "messages": [{"role": "user", "content": "The note has a new safe transcript."}]}
