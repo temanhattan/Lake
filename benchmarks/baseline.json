@@ -1,0 +1,121 @@
+{
+  "schema_version": 1,
+  "environment": {
+    "os": "Windows-10-10.0.26300-SP0",
+    "python": "3.11.9",
+    "cpu_model": "Intel64 Family 6 Model 158 Stepping 10, GenuineIntel",
+    "logical_cores": 12,
+    "ram_bytes": 16975994880,
+    "pinned_runtime_dependencies": {
+      "numpy": "2.2.6",
+      "mcp": "1.30.0",
+      "pydantic": "2.14.2"
+    },
+    "resolved_environment_lock": "environment-lock.txt"
+  },
+  "regression_limit_multiplier": 1.25,
+  "sizes": {
+    "1000": {
+      "fts_search": {
+        "p50_ms": 0.959,
+        "p95_ms": 1.207,
+        "runs": 3,
+        "queries_per_run": 50
+      },
+      "semantic_search": {
+        "p50_ms": 0.056,
+        "p95_ms": 0.114,
+        "runs": 3,
+        "queries_per_run": 50
+      },
+      "hybrid_search": {
+        "p50_ms": 7.13,
+        "p95_ms": 8.572,
+        "runs": 3,
+        "queries_per_run": 50
+      },
+      "chats": 1000,
+      "import_seconds": 3.409,
+      "import_chats_per_second": 293.3,
+      "db_size_bytes": 4505600,
+      "peak_traced_memory_mib": 0.682,
+      "cold_start_ms": 12.165,
+      "retrieval": {
+        "keyword": {
+          "queries": 50,
+          "recall_at_5": 1.0,
+          "recall_at_10": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_10": 1.0
+        },
+        "semantic": {
+          "queries": 50,
+          "recall_at_5": 0.0,
+          "recall_at_10": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_10": 0.0
+        },
+        "hybrid": {
+          "queries": 50,
+          "recall_at_5": 1.0,
+          "recall_at_10": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_10": 1.0
+        }
+      },
+      "semantic_backend": "numpy-memmap",
+      "embedding_method": "synthetic deterministic feature hashing (no Ollama)"
+    },
+    "10000": {
+      "fts_search": {
+        "p50_ms": 0.936,
+        "p95_ms": 1.251,
+        "runs": 3,
+        "queries_per_run": 50
+      },
+      "semantic_search": {
+        "p50_ms": 0.052,
+        "p95_ms": 0.053,
+        "runs": 3,
+        "queries_per_run": 50
+      },
+      "hybrid_search": {
+        "p50_ms": 7.442,
+        "p95_ms": 11.727,
+        "runs": 3,
+        "queries_per_run": 50
+      },
+      "chats": 10000,
+      "import_seconds": 193.931,
+      "import_chats_per_second": 51.56,
+      "db_size_bytes": 43413504,
+      "peak_traced_memory_mib": 0.584,
+      "cold_start_ms": 10.231,
+      "retrieval": {
+        "keyword": {
+          "queries": 50,
+          "recall_at_5": 1.0,
+          "recall_at_10": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_10": 1.0
+        },
+        "semantic": {
+          "queries": 50,
+          "recall_at_5": 0.0,
+          "recall_at_10": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_10": 0.0
+        },
+        "hybrid": {
+          "queries": 50,
+          "recall_at_5": 1.0,
+          "recall_at_10": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_10": 1.0
+        }
+      },
+      "semantic_backend": "numpy-memmap",
+      "embedding_method": "synthetic deterministic feature hashing (no Ollama)"
+    }
+  }
+}
