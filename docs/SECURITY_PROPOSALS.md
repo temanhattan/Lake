@@ -14,7 +14,12 @@ configuration or database files were changed.
   with fixed seeds.
 - **`pip-audit`:** CI only. Do not install or run it locally. The proposed CI
   step must install it from the package index at workflow time and access its
-  advisory source; CI network availability remains required.
+  advisory source; CI network availability remains required. The existing CI
+  dependency job already runs `pip-audit` after installing development
+  requirements; this phase does not run it locally.
+- **Repository guards:** implemented as a stdlib staged-path pre-commit hook
+  and a tracked-path CI check. Enable the hook for this checkout with
+  `git config core.hooksPath .githooks`.
 - **Hash-pinned lockfile:** approved in principle, but do not generate it in
   this phase because compilation and hash resolution require package-index
   access. Proposed commands to review at the Phase B boundary:
