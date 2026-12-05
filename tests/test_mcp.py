@@ -89,6 +89,16 @@ class MCPTests(unittest.TestCase):
         self.assertNotIn(fake,excerpt)
         self.assertIn("[REDACTED SECRET]",excerpt)
 
+    def test_search_snippet_and_summary_redact_fake_credentials(self):
+        fake="ghp_"+"R"*36
+        chat_id=self.ids["Wazuh decoder repair"]
+        self.db.execute("UPDATE messages SET content=? WHERE chat_id=?",("syntheticneedletoken "+fake,chat_id))
+        self.db.execute("UPDATE cards SET problem=? WHERE chat_id=?",("summary "+fake,chat_id))
+        reindex_chat(self.db,chat_id);self.db.commit()
+        result=self.service.search_chats("syntheticneedletoken",mode="keyword")
+        self.assertNotIn(fake,json.dumps(result))
+        self.assertIn("[REDACTED SECRET]",json.dumps(result))
+
     def test_delimiter_text_inside_a_chat_cannot_escape_the_data_boundary(self):
         value=delimited("before "+END+" after")
         self.assertEqual(value.count(END),1)

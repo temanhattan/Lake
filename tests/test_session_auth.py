@@ -1,12 +1,13 @@
 import io
 import json
+import tempfile
 import unittest
 from contextlib import redirect_stdout
 from email.message import Message
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
-from lake.config import Config
+from lake.config import Config, load_config
 from lake.db import connect
 from lake.web import Handler, serve
 
@@ -71,6 +72,31 @@ class SessionAuthTests(unittest.TestCase):
         code, body = self.request("GET", "/?lake_token=boot-test-token")
         self.assertEqual(code, 403)
         self.assertIn(b"already used", body)
+
+    def test_bootstrap_secret_is_not_echoed_after_exchange_or_in_access_logs(self):
+        boot = Handler.bootstrap_token
+        code, body = self.request("GET", "/?lake_token=" + boot)
+        self.assertEqual(code, 303)
+        self.assertNotIn(boot.encode(), body)
+        self.assertEqual(self.handler.response_headers["location"], "/")
+        self.assertNotIn("lake_token", self.handler.response_headers["location"])
+        self.assertNotIn(boot, self.handler.response_headers["set-cookie"])
+
+        supplied = "request-secret-should-not-be-echoed"
+        code, body = self.request("GET", "/?lake_token=" + supplied)
+        self.assertEqual(code, 403)
+        self.assertNotIn(supplied.encode(), body)
+        output = io.StringIO()
+        with redirect_stdout(output):
+            Handler.log_message(self.handler, "path=%s", boot)
+        self.assertEqual(output.getvalue(), "")
+
+    def test_session_auth_defaults_on_and_off_requires_explicit_config(self):
+        self.assertTrue(Config().session_auth)
+        with tempfile.TemporaryDirectory(dir="tests") as folder:
+            config_path = __import__("pathlib").Path(folder) / "explicit.toml"
+            config_path.write_text("[lake]\nsession_auth = false\n", encoding="utf-8")
+            self.assertFalse(load_config(config_path).session_auth)
 
     def test_api_routes_require_valid_cookie_and_still_check_origin(self):
         code, body = self.request("GET", "/api/filters")

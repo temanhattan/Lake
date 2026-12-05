@@ -5,6 +5,8 @@ import unittest
 import zipfile
 
 from lake.library import parse_import, parse_import_report
+from lake.db import connect
+from lake.library import import_chats
 
 
 class ImporterSecurityTests(unittest.TestCase):
@@ -44,6 +46,26 @@ class ImporterSecurityTests(unittest.TestCase):
         chats, failures = parse_import_report("export.json", json.dumps(export))
         self.assertEqual([chat["title"] for chat in chats], ["Synthetic valid"])
         self.assertEqual([failure["title"] for failure in failures], ["Synthetic invalid"])
+
+    def test_mixed_batch_import_keeps_good_rows_and_reports_middle_failure(self):
+        export = [
+            {"id": "before", "name": "Synthetic before", "messages": [{"role": "user", "content": "first good"}]},
+            {"id": "bad", "name": "Synthetic middle bad", "messages": [{"role": "user", "content": "invalid\u0000body"}]},
+            {"id": "after", "name": "Synthetic after", "messages": [{"role": "assistant", "content": "last good"}]},
+        ]
+        chats, parse_failures = parse_import_report("batch.json", json.dumps(export))
+        db = connect(":memory:")
+        try:
+            report = import_chats(db, chats)
+            failures = parse_failures + report["failed"]
+            titles = [row[0] for row in db.execute("SELECT title FROM chats ORDER BY source_id")]
+            self.assertEqual(titles, ["Synthetic after", "Synthetic before"])
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM messages").fetchone()[0], 2)
+            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+            self.assertEqual(report["added"], 2)
+            self.assertEqual([failure["title"] for failure in failures], ["Synthetic middle bad"])
+        finally:
+            db.close()
 
     def test_seeded_unicode_and_nested_inputs_never_escape_as_parser_crashes(self):
         rng = random.Random(731_044)

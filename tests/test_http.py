@@ -67,6 +67,8 @@ class HttpHandlerTests(unittest.TestCase):
         fake="ghp_"+"Z"*36
         import_chats(self.h.db,[{"source":"manual","source_id":"redaction-fixture","title":"Synthetic credential fixture","messages":[{"role":"user","content":"Example " + fake}]}])
         chat_id=self.h.db.execute("SELECT id FROM chats WHERE source_id='redaction-fixture'").fetchone()[0]
+        self.h.wfile=io.BytesIO(); self.h.path="/api/search?q=Example"; self.h.do_GET()
+        self.assertNotIn(fake,json.dumps(self.response()))
         self.h.wfile=io.BytesIO(); self.h.path="/api/chat/"+chat_id; self.h.do_GET()
         self.assertNotIn(fake,self.response()["messages"][0]["content"])
         body=json.dumps({"action":"context"}).encode(); self.h.rfile=io.BytesIO(body)
@@ -75,5 +77,13 @@ class HttpHandlerTests(unittest.TestCase):
         self.assertNotIn(fake,self.response()["text"])
         self.h.wfile=io.BytesIO(); self.h.path="/api/export/"+chat_id; self.h.do_GET()
         self.assertNotIn(fake,self.h.wfile.getvalue().decode())
+
+    def test_json_response_wrapper_redacts_nested_message_text(self):
+        from lake.redaction import redact_text
+        fake="AKIA"+"ABCD1234EFGH5678"
+        self.h._json({"results":[{"snippet":"synthetic "+fake,"summary":{"text":fake}}]})
+        output=json.loads(self.h.wfile.getvalue())
+        self.assertNotIn(fake,json.dumps(output))
+        self.assertTrue(redact_text(fake) in json.dumps(output))
 
 if __name__=="__main__": unittest.main()

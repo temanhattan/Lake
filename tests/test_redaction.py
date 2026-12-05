@@ -1,6 +1,9 @@
 import unittest
+import inspect
 
 from lake.redaction import redact_text, redact_tree
+from lake.web import Handler
+from lake.mcp_server import LakeMCP
 
 
 class RedactionTests(unittest.TestCase):
@@ -26,6 +29,16 @@ class RedactionTests(unittest.TestCase):
         self.assertEqual(clean["count"], 3)
         self.assertIn("[REDACTED SECRET]", clean["text"])
         self.assertEqual(clean["items"], ["safe"])
+
+    def test_message_output_boundaries_keep_shared_redaction(self):
+        self.assertIn("redact_tree(obj)", inspect.getsource(Handler._json))
+        export_source = inspect.getsource(Handler.do_GET)
+        self.assertIn('path.startswith("/api/export/")', export_source)
+        self.assertIn('redact_text(d["chat"]["title"])', export_source)
+        self.assertIn("redact_text(m['content'])", export_source)
+        self.assertIn("delimited(text,self.redact)", inspect.getsource(LakeMCP.get_context_block))
+        self.assertIn("sanitize_text(v,self.redact)", inspect.getsource(LakeMCP._wrap))
+        self.assertIn('delimited(message["content"],self.redact)', inspect.getsource(LakeMCP.get_chat_excerpt))
 
 
 if __name__ == "__main__":
