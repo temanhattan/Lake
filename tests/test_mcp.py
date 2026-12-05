@@ -81,6 +81,14 @@ class MCPTests(unittest.TestCase):
         card=self.service.get_card(self.ids["Wazuh decoder repair"])
         self.assertEqual(card["card"]["id"],self.ids["Wazuh decoder repair"])
 
+    def test_excerpt_redacts_fake_credentials(self):
+        fake="github_pat_"+"Q"*36
+        chat_id=self.ids["Wazuh decoder repair"]
+        self.db.execute("UPDATE messages SET content=? WHERE chat_id=?",("Synthetic "+fake,chat_id)); self.db.commit()
+        excerpt=self.service.get_chat_excerpt(chat_id,0,0)["excerpt"]["messages"][0]["content"]
+        self.assertNotIn(fake,excerpt)
+        self.assertIn("[REDACTED SECRET]",excerpt)
+
     def test_delimiter_text_inside_a_chat_cannot_escape_the_data_boundary(self):
         value=delimited("before "+END+" after")
         self.assertEqual(value.count(END),1)

@@ -62,4 +62,18 @@ class HttpHandlerTests(unittest.TestCase):
         self.h.wfile=io.BytesIO(); self.h.path="/api/chat/"+rows[0]["id"]; self.h.do_GET(); d=self.response()
         self.assertEqual(d["messages"][1]["content"],"saved")
 
+    def test_ui_json_context_and_export_redact_fake_credentials(self):
+        from lake.library import import_chats
+        fake="ghp_"+"Z"*36
+        import_chats(self.h.db,[{"source":"manual","source_id":"redaction-fixture","title":"Synthetic credential fixture","messages":[{"role":"user","content":"Example " + fake}]}])
+        chat_id=self.h.db.execute("SELECT id FROM chats WHERE source_id='redaction-fixture'").fetchone()[0]
+        self.h.wfile=io.BytesIO(); self.h.path="/api/chat/"+chat_id; self.h.do_GET()
+        self.assertNotIn(fake,self.response()["messages"][0]["content"])
+        body=json.dumps({"action":"context"}).encode(); self.h.rfile=io.BytesIO(body)
+        self.h.headers["Content-Length"]=str(len(body)); self.h.headers["Content-Type"]="application/json"
+        self.h.wfile=io.BytesIO(); self.h.path="/api/card/"+chat_id; self.h.do_POST()
+        self.assertNotIn(fake,self.response()["text"])
+        self.h.wfile=io.BytesIO(); self.h.path="/api/export/"+chat_id; self.h.do_GET()
+        self.assertNotIn(fake,self.h.wfile.getvalue().decode())
+
 if __name__=="__main__": unittest.main()

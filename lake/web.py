@@ -7,6 +7,7 @@ from email.policy import default
 from .library import (search, chat_detail, parse_import, parse_import_report, import_chats, secret_warning,
                       context_block, estimate_tokens, reindex_chat, NOW)
 from .welcome import welcome_tiles
+from .redaction import redact_tree, redact_text
 
 STATIC=Path(__file__).parent/"static"
 MAX_JSON_BODY_BYTES=1_000_000
@@ -66,7 +67,9 @@ class Handler(BaseHTTPRequestHandler):
         if isinstance(body,str): body=body.encode("utf-8")
         self._security_headers_added=False
         self.send_response(status); self.send_header("Content-Type",content_type); self.send_header("Content-Length",str(len(body))); self._add_security_headers(); self.end_headers(); self.wfile.write(body)
-    def _json(self, obj, status=200): self._send(status,json.dumps(obj,ensure_ascii=False,default=str),"application/json; charset=utf-8")
+    def _json(self, obj, status=200):
+        if self.config and getattr(self.config,"redact_secrets",True): obj=redact_tree(obj)
+        self._send(status,json.dumps(obj,ensure_ascii=False,default=str),"application/json; charset=utf-8")
     def _local_origin(self, value):
         try:
             parsed=urllib.parse.urlsplit(value)
@@ -237,7 +240,9 @@ class Handler(BaseHTTPRequestHandler):
             if ids:
                 wanted={int(v) for v in ids.split(",") if v.isdigit()}
                 d["messages"]=[m for m in d["messages"] if m["id"] in wanted]
-            lines=["# "+d["chat"]["title"],""]+[f"## {m['role'].title()}\n\n{m['content']}\n" for m in d["messages"]]
+            redact=getattr(self.config,"redact_secrets",True)
+            title=redact_text(d["chat"]["title"]) if redact else d["chat"]["title"]
+            lines=["# "+title,""]+[f"## {m['role'].title()}\n\n{redact_text(m['content']) if redact else m['content']}\n" for m in d["messages"]]
             return self._send(200,"\n".join(lines),"text/markdown; charset=utf-8")
         if path=="/api/projects": return self._json([dict(r) for r in self.db.execute("SELECT * FROM projects ORDER BY name")])
         if path=="/api/filters":
