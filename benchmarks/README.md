@@ -16,9 +16,9 @@ retrieval scores are not an embedding-quality result. Track 3 will add an
 optional Ollama-backed evaluation using models already installed locally,
 without downloading models.
 
-To compare against the checked-in synthetic baseline and apply the 25% relative
-latency/size/memory regression gate, 25% import-throughput decrease gate, and
-no-retrieval-regression gate:
+To compare against the checked-in synthetic baseline and apply p50 35%/+1 ms,
+cold-start 35%/+0.5 ms, and p95 65%/+5 ms latency gates, 25% size/memory and import-throughput gates,
+and no-retrieval-regression gate.
 
 ```powershell
 python scripts/benchmark_lake.py --sizes 1000 10000 --runs 3 --check-baseline
@@ -37,9 +37,16 @@ python scripts/benchmark_lake.py --sizes 100000 --runs 3 --output benchmarks/100
 ```
 
 The temporary database and vector cache are removed automatically. The memory
-metric is Python-traced peak allocation; it excludes native SQLite, NumPy, and
-other process allocations. The report records CPU model, logical core count,
+metrics include Python-traced peak allocation and current process RSS. The
+traced metric excludes native SQLite, NumPy, and other process allocations.
+The report records CPU model, logical core count,
 RAM, OS, Python, direct runtime dependency versions, and references
 `environment-lock.txt` for the full `pip freeze --all` set. Latency reports are
 based on the median of three samples for each query; p50/p95 summarize those
 per-query medians.
+
+The CI benchmark job is report-only while its runner-specific baseline is
+pending. On `workflow_dispatch`, its JSON report is uploaded as the
+`lake-ci-baseline-ubuntu-py311` artifact; it is not committed automatically.
+See [docs/BENCHMARKS.md](../docs/BENCHMARKS.md) for baseline findings and the
+import-throughput issue tracked for Track 2.
