@@ -27,9 +27,30 @@ class Handler(BaseHTTPRequestHandler):
         try: self.db.close()
         finally: super().finish()
     def log_message(self, fmt, *args): pass
+    def send_response(self, code, message=None):
+        self._security_headers_added=False
+        super().send_response(code,message)
+    def _add_security_headers(self):
+        if getattr(self,"_security_headers_added",False): return
+        for name,value in (
+            ("Content-Security-Policy","default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"),
+            ("X-Content-Type-Options","nosniff"),
+            ("Cache-Control","no-store"),
+            ("Referrer-Policy","no-referrer"),
+            ("X-Frame-Options","DENY"),
+            ("Cross-Origin-Opener-Policy","same-origin"),
+            ("Cross-Origin-Resource-Policy","same-origin"),
+            ("Permissions-Policy","camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), accelerometer=(), gyroscope=(), magnetometer=()"),
+        ):
+            self.send_header(name,value)
+        self._security_headers_added=True
+    def end_headers(self):
+        self._add_security_headers()
+        super().end_headers()
     def _send(self, status, body, content_type="application/json; charset=utf-8"):
         if isinstance(body,str): body=body.encode("utf-8")
-        self.send_response(status); self.send_header("Content-Type",content_type); self.send_header("Content-Length",str(len(body))); self.send_header("X-Content-Type-Options","nosniff"); self.send_header("Cache-Control","no-store"); self.end_headers(); self.wfile.write(body)
+        self._security_headers_added=False
+        self.send_response(status); self.send_header("Content-Type",content_type); self.send_header("Content-Length",str(len(body))); self._add_security_headers(); self.end_headers(); self.wfile.write(body)
     def _json(self, obj, status=200): self._send(status,json.dumps(obj,ensure_ascii=False,default=str),"application/json; charset=utf-8")
     def _local_origin(self, value):
         try:

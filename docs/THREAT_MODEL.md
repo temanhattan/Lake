@@ -69,14 +69,27 @@ Reproduction: send a state-changing POST with valid local Host/Origin and
 `Content-Length: invalid`. The handler raises before its route-level JSON error
 handling; the client does not receive Lake's structured JSON error response.
 
-### Low: browser security headers are incomplete
+### Phase B: browser response policy
 
-The response currently sets content type, content length, `X-Content-Type-
-Options`, and `Cache-Control`. There is no CSP, `Referrer-Policy`, or
-`X-Frame-Options`/frame-ancestors policy. Reproduction: GET `/` and inspect the
-response headers. HSTS is not applicable to the current plain HTTP loopback
-origin. Current escaping reduces XSS risk but a CSP would provide defense in
-depth.
+All responses now add the approved CSP, `Referrer-Policy: no-referrer`,
+`X-Frame-Options: DENY`, COOP/CORP same-origin, a restrictive
+`Permissions-Policy`, `X-Content-Type-Options: nosniff`, and `Cache-Control:
+no-store`. API responses retain no-store. HSTS is not applicable to Lake's
+plain HTTP loopback origin. The former inline theme bootstrap moved to
+`lake/static/theme-init.js` so it is allowed by `script-src 'self'`.
+
+The static HTML shells have no inline style attributes, inline event handlers,
+or `javascript:` URLs. Runtime JavaScript still creates inline style values
+that the exact `style-src 'self'` policy may block: `app.js:35` sets import
+button `minWidth`; `enhancements.js:16` emits a style attribute for the empty
+palette; `enhancements.js:18` emits inline SVG dimensions; `lake-loader.js:4,11`
+sets loader CSS properties; `welcome.js:51` sets tile tone/reveal variables;
+and `welcome.js:248-250` sets welcome transition variables. No policy exception
+was added. Smallest fixes to review are: use a CSS class for the busy button and
+empty palette; SVG width/height attributes or classes for logo sizes; SVG
+presentation attributes plus size classes for loaders; data attributes/classes
+and external CSS selectors for welcome tiles; and the Web Animations API for
+the welcome transition. Browser impact could not be verified here.
 
 ### Low: one static DOM sink interpolates an unset global without escaping
 
