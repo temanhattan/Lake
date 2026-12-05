@@ -27,6 +27,12 @@ def percentile(values, fraction):
     return ordered[index]
 
 
+def repeated_latency_metrics(samples_by_query):
+    """Take each query's median across runs, then summarize workload latency."""
+    query_medians = [statistics.median(samples) for samples in samples_by_query if samples]
+    return round(statistics.median(query_medians), 3), round(percentile(query_medians, .95), 3)
+
+
 def retrieval_scores(details):
     count = len(details)
     ranks = [row["rank"] for row in details]

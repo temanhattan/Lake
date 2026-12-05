@@ -1,7 +1,9 @@
 import unittest
 
 from evaluation.synthetic import GOLD_QUERY_COUNT, generate_chats, gold_queries, text_vector
-from evaluation.benchmark_metrics import compare_baseline, percentile, retrieval_scores
+from evaluation.benchmark_metrics import (compare_baseline, percentile,
+                                          repeated_latency_metrics,
+                                          retrieval_scores)
 
 
 class SyntheticEvaluationTests(unittest.TestCase):
@@ -29,6 +31,7 @@ class SyntheticEvaluationTests(unittest.TestCase):
         self.assertEqual(scores["recall_at_5"], 0.3333)
         self.assertEqual(scores["recall_at_10"], 0.6667)
         self.assertEqual(percentile([1, 2, 3, 4], .95), 4)
+        self.assertEqual(repeated_latency_metrics([[1, 90, 1], [2, 2, 2], [10, 10, 10]]), (2, 10))
         base = {"sizes": {"1000": {
             "fts_search": {"p50_ms": 4, "p95_ms": 8},
             "semantic_search": {"p50_ms": 4, "p95_ms": 8},
