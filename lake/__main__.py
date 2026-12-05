@@ -23,23 +23,6 @@ def seed(db):
         chats.append({"source":source,"source_id":"seed-"+str(len(chats)+1),"title":title,"created_at":NOW(),"messages":[{"role":"user" if i%2==0 else "assistant","content":v} for i,v in enumerate(lines)]})
     return import_chats(db,chats)
 
-def backup(db,path):
-    out=Path(path); out.mkdir(parents=True,exist_ok=True)
-    target=out/"lake.db"; dst=connect(str(target))
-    db.backup(dst); dst.close()
-    data=[]
-    for chat in db.execute("SELECT * FROM chats ORDER BY created_at"):
-        c=dict(chat); c["messages"]=[dict(m) for m in db.execute("SELECT role,content,created_at FROM messages WHERE chat_id=? ORDER BY idx",(c["id"],))]
-        card=db.execute("SELECT * FROM cards WHERE chat_id=?",(c["id"],)).fetchone(); c["card"]=dict(card) if card else None
-        c["tags"]=[r[0] for r in db.execute("SELECT t.name FROM tags t JOIN chat_tags ct ON ct.tag_id=t.id WHERE ct.chat_id=?",(c["id"],))]
-        data.append(c)
-        md="# "+c["title"]+"\n\n"+"\n\n".join("## "+m["role"].title()+"\n\n"+m["content"] for m in c["messages"])
-        (out/(c["id"]+".md")).write_text(md,encoding="utf-8")
-    export={"projects":[dict(r) for r in db.execute("SELECT * FROM projects")],"chats":data}
-    (out/"chats.json").write_text(json.dumps(export,ensure_ascii=False,indent=2),encoding="utf-8")
-    print(f"Backup written to {out.resolve()}")
-
-
 def backup(db,path,overwrite=False):
     out=create_backup(db,path,overwrite)
     print(f"Backup written to {out}")

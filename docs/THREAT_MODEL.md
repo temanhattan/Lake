@@ -1,4 +1,4 @@
-# Lake threat model (Phase A review)
+# Lake threat model (Phase B)
 
 ## Scope and assets
 
@@ -44,10 +44,11 @@ usually read or modify them.
   hybrid search's auxiliary connections are also opened read-only. State
   changing handlers are only on POST routes, which pass Host and Origin/Referer
   checks before reading bodies.
-- Responses use `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`.
-  Imported fields used by current UI templates are generally escaped before
-  insertion; transcript markdown is rendered as escaped text plus limited
-  formatting rather than interpreted HTML.
+- Responses use the approved strict CSP, `X-Content-Type-Options: nosniff`,
+  `Cache-Control: no-store`, Referrer-Policy, frame denial, same-origin COOP /
+  CORP, and a restrictive Permissions-Policy. Imported fields used by current
+  UI templates are escaped before insertion; transcript markdown is rendered
+  as escaped text plus limited formatting rather than interpreted HTML.
 - SQL operations use parameter binding for user-supplied values in the audited
   search/import paths.
 - MCP opens SQLite with `mode=ro`, sets `PRAGMA query_only=ON`, caps serialized
@@ -57,21 +58,44 @@ usually read or modify them.
 - Model configuration validates Ollama and Lake bind hosts against loopback
   names. The current server's bind address is explicitly `127.0.0.1`.
 
-## Residual risks and Phase A findings
+## Residual risks and Phase B findings
 
-### Medium: request bodies can be as large as 500 MB
+### Medium: strict CSP may block runtime style updates
 
-`lake/web.py` reads up to 500,000,000 bytes into memory before parsing imports.
-This is bounded, but large concurrent requests can exhaust memory and parsing
-time. Reproduction: POST an `/api/import` request with a `Content-Length` and
-body near 500 MB; the handler accepts the full read rather than returning 413.
+The approved `style-src 'self'` policy is active. Runtime JavaScript still
+sets style values at `lake/static/app.js:35` (busy import button min-width),
+`enhancements.js:16` (empty palette padding), `enhancements.js:18` (logo SVG
+dimensions), `welcome.js:51` (tile tone/reveal variables), and
+`welcome.js:248-250` (welcome transitions). Browser impact could not be
+verified. Smallest fixes: replace fixed styles with CSS classes, use SVG
+width/height attributes or classes for dimensions, represent tile hues with
+classes/data attributes plus external CSS, and use the Web Animations API for
+the welcome transition. The policy has not been weakened.
 
-### Low: malformed Content-Length is not returned as a controlled 400
+### Low: same-user processes retain broad access
 
-`_body()` converts `Content-Length` with `int()` without handling `ValueError`.
-Reproduction: send a state-changing POST with valid local Host/Origin and
-`Content-Length: invalid`. The handler raises before its route-level JSON error
-handling; the client does not receive Lake's structured JSON error response.
+The one-time launch URL and session cookie protect ordinary browser requests
+from unrelated local origins and users who cannot see Lake's terminal. Malware
+or another process running as the same user can still inspect the process,
+browser profile, or SQLite files. Reproduction: read the local database file
+with same-user permissions. OS disk encryption reduces offline exposure; it
+does not isolate an unlocked account.
+
+### Low: credential redaction is heuristic
+
+HTTP JSON, Markdown export, context, and MCP outputs redact common key formats
+by pattern. Unknown formats can pass through, and ordinary text resembling a
+credential can be redacted. Redaction is configurable and does not alter stored
+source text.
+
+### Informational: import resource bounds are finite but nontrivial
+
+Each HTTP request is capped by the configured import size (default 50 MB) and
+copied to a temporary file in chunks. JSON bodies are capped at 1 MB. Parser
+limits include 100,000 messages per chat, 2 MB per text field, depth 80, and
+ZIP limits of 100 entries, 50 MB expanded size, and 100:1 compression ratio.
+These limits bound individual requests; repeated requests can still consume
+CPU and temporary storage.
 
 ### Phase B: browser response policy
 
@@ -93,23 +117,6 @@ CSS class for the busy button and empty palette; SVG width/height attributes or
 classes for logo sizes; data attributes/classes and external CSS selectors for
 welcome tiles; and the Web Animations API for the welcome transition. Browser
 impact could not be verified here.
-
-### Low: one static DOM sink interpolates an unset global without escaping
-
-`lake/static/app.js:55` inserts `window.__lakeFeedback` into `innerHTML`. A
-repository search found no assignment to this global, and the current feedback
-click handler writes fixed outcome text with `textContent`; the imported-chat
-fixture cannot control this value today. It is still a latent unsafe sink if a
-future script assigns untrusted text. Reproduction for review: assign an HTML
-payload to `window.__lakeFeedback` before the reader observer runs.
-
-### Low: loader labels reach `innerHTML` without escaping
-
-`lake/static/lake-loader.js:5` interpolates its `label` argument into
-`innerHTML`. Current call sites use fixed labels from local app code, and
-imported fields are not passed there in the inspected paths. Reproduction for
-review: call `lakeLoader({label: '<img src=x onerror=alert(1)>'})` in a page
-context. Convert this template to DOM text construction or escape the label.
 
 ### Phase B: loopback session authentication
 
@@ -133,24 +140,23 @@ hostile title, tag, and project values. It asserts that JSON endpoints preserve
 the data as JSON values, the static HTML shell contains no imported values, the
 welcome metadata returns the hostile fields, and the static JavaScript escapes
 the dynamic template fields reviewed. The test does not execute JavaScript in a
-browser. Phase A source review found `innerHTML` at `app.js:18,24,26,29,30,32,38,55`,
+browser. Source review found `innerHTML` at `app.js:18,24,26,29,30,32,38`,
 `enhancements.js:16,17,18,21`, `lake-loader.js:5`, and `welcome.js:104,147,153`;
 `insertAdjacentHTML` is used twice at `enhancements.js:20`. The content at
 `app.js:18`, `app.js:26`, `app.js:29`, welcome empty-state markup, and static
 design/welcome templates is constant or escaped. Dynamic search, reader,
 duplicate, palette, and welcome-card fields are escaped in the reviewed paths.
-`app.js:55` and `lake-loader.js:5` were the Phase A latent exceptions above.
 Phase B now builds the feedback UI with DOM nodes and assigns feedback/loader
-labels through `textContent`, removing both interpolations. No
+labels through `textContent`, removing the latent interpolations. No
 `document.write`, `eval`, `new Function`, `outerHTML`, or `srcdoc` DOM sink was
 found in the static JavaScript.
 
 ## Open questions
 
-- Should Lake protect the loopback UI with a per-session token, given same-user
-  local processes can already access its port?
-- Should the project add an explicit CSP and stricter, configurable import-size
-  limits?
-- Should database protection rely on OS full-disk encryption or application
-  encryption for portable backups?
-- What platforms and clients must a keyring-backed unlock flow support?
+- The strict CSP's runtime style effects need browser verification and the
+  listed style updates need CSS/DOM changes.
+- SQLCipher and keyring remain deferred; see
+  [SECURITY_PROPOSALS.md](SECURITY_PROPOSALS.md). OS full-disk encryption is
+  the current recommendation.
+- Hash-pinned dependency lock generation remains approved but deferred until
+  package-index access is explicitly available.
