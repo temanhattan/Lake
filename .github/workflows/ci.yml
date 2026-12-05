@@ -9,6 +9,22 @@ permissions:
   contents: read
 
 jobs:
+  benchmark:
+    name: Synthetic performance and retrieval gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+        if: hashFiles('benchmarks/baseline.json') != ''
+      - run: python scripts/benchmark_lake.py --sizes 1000 10000 --runs 3 --check-baseline
+        if: hashFiles('benchmarks/baseline.json') != ''
+      - run: echo "Benchmark gate skipped: benchmarks/baseline.json is not available yet."
+        if: hashFiles('benchmarks/baseline.json') == ''
+
   unit:
     name: Unit tests (Python ${{ matrix.python-version }}, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
