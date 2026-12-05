@@ -23,6 +23,49 @@ TOPICS = (
     ("json schema validation", "malformed input", "security"),
 )
 
+PARAPHRASES = (
+    ("speed up a filtered database lookup with a combined key",
+     "find selected rows faster with a multi-column table key",
+     "improve response time for an SQL filter",
+     "make a database search with criteria run more quickly"),
+    ("ignore rows with no values while reading a spreadsheet file",
+     "remove empty records from delimited text in Python",
+     "skip blank lines in a comma separated data export",
+     "clean empty entries without splitting quoted fields"),
+    ("limit a development website to this computer",
+     "keep a local test server inaccessible from other devices",
+     "bind a web preview to the machine loopback address",
+     "stop a development page being reached over the network"),
+    ("extract date and time fields from application logs",
+     "capture timestamps from text output with a pattern",
+     "parse event times from service messages",
+     "find time values in diagnostic log lines"),
+    ("save a conversation while preserving source code formatting",
+     "keep fenced examples intact in a transcript export",
+     "write chat history as markdown without damaging code blocks",
+     "retain triple backtick snippets when exporting a discussion"),
+    ("resume failed background work without losing completed items",
+     "retry a queued operation after a temporary error",
+     "schedule local tasks with safe recovery and backoff",
+     "continue processing jobs after one request fails"),
+    ("keep keyboard focus visible while moving through controls",
+     "make a web interface usable without a mouse",
+     "support keyboard navigation between dialog actions",
+     "preserve focus when opening and closing a command menu"),
+    ("find related conversations by comparing text vectors",
+     "order search results by meaning similarity",
+     "retrieve neighboring records using cosine distance",
+     "rank matching documents with an embedding index"),
+    ("check a local database copy before restoring it",
+     "verify saved conversation archives for consistency",
+     "confirm a backup is readable and structurally sound",
+     "validate an SQLite snapshot before using the copy"),
+    ("reject malformed structured text before processing",
+     "validate incoming JSON data against expected fields",
+     "handle invalid nested records without unsafe parsing",
+     "check untrusted data shape and report bad input"),
+)
+
 
 def synthetic_chat(index: int) -> dict:
     """Return one fictional conversation with varied, repeatable structure."""
@@ -75,12 +118,20 @@ def generate_chats(size: int):
 
 
 def gold_queries() -> list[dict]:
-    """Queries are resolved to actual chat IDs after importing the corpus."""
-    return [
-        {"query": f"benchmarkmarker{i:06d} {TOPICS[i % len(TOPICS)][1]}",
-         "expected_source_id": f"synthetic-{i:06d}"}
-        for i in range(GOLD_QUERY_COUNT)
-    ]
+    """Return strong-overlap queries and paraphrases with relevant ID groups."""
+    queries = []
+    for index in range(len(TOPICS)):
+        chat = synthetic_chat(index)
+        queries.append({"query": chat["messages"][0]["content"],
+                        "expected_source_ids": [f"synthetic-{index:06d}"]})
+    for variant in range(4):
+        for topic_index in range(len(TOPICS)):
+            queries.append({
+                "query": PARAPHRASES[topic_index][variant],
+                "expected_source_ids": [f"synthetic-{i:06d}" for i in range(GOLD_QUERY_COUNT)
+                                        if i % len(TOPICS) == topic_index],
+            })
+    return queries
 
 
 def text_vector(text: str, dim: int = VECTOR_DIM) -> list[float]:

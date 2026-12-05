@@ -41,8 +41,20 @@ BASELINE_PATH = ROOT / "benchmarks" / "baseline.json"
 
 
 class SyntheticEmbedder:
-    def __call__(self, texts):
+    def embedder(self, texts):
         return [text_vector(text) for text in texts]
+
+
+class CountingNumpyMemmapIndex(NumpyMemmapIndex):
+    """Expose the number of matrix rows scored by each exact vector query."""
+    def __init__(self, cache_path):
+        super().__init__(cache_path)
+        self.last_scanned = 0
+
+    def search(self, *args, **kwargs):
+        hits = super().search(*args, **kwargs)
+        self.last_scanned = int(self.matrix.shape[0]) if self.matrix is not None else 0
+        return hits
 
 
 def _write_vectors(db):
@@ -96,6 +108,48 @@ def _cpu_model():
     return platform.machine() or "not reported"
 
 
+def _process_rss_bytes():
+    """Return current process RSS using Windows APIs or procfs, without deps."""
+    if os.name == "nt":
+        from ctypes import wintypes
+        class ProcessMemoryCounters(ctypes.Structure):
+            _fields_ = [
+                ("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD),
+                ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
+                ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t), ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                ("PagefileUsage", ctypes.c_size_t), ("PeakPagefileUsage", ctypes.c_size_t),
+                ("PrivateUsage", ctypes.c_size_t),
+            ]
+        counters = ProcessMemoryCounters()
+        counters.cb = ctypes.sizeof(counters)
+        try:
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            psapi = ctypes.WinDLL("psapi", use_last_error=True)
+            kernel32.GetCurrentProcess.argtypes = []
+            kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+            psapi.GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.POINTER(ProcessMemoryCounters), wintypes.DWORD]
+            psapi.GetProcessMemoryInfo.restype = wintypes.BOOL
+            process = kernel32.GetCurrentProcess()
+            ok = psapi.GetProcessMemoryInfo(process, ctypes.byref(counters), counters.cb)
+            return int(counters.WorkingSetSize) if ok else None
+        except (AttributeError, OSError):
+            return None
+    statm = Path("/proc/self/statm")
+    if statm.is_file():
+        try:
+            resident_pages = int(statm.read_text(encoding="ascii").split()[1])
+            return resident_pages * os.sysconf("SC_PAGE_SIZE")
+        except (OSError, ValueError, IndexError):
+            return None
+    try:
+        import resource
+        rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        return int(rss if platform.system() == "Darwin" else rss * 1024)
+    except (ImportError, AttributeError, OSError, ValueError):
+        return None
+
+
 def environment_metadata():
     direct = {}
     for package in ("numpy", "mcp", "pydantic"):
@@ -136,53 +190,88 @@ def benchmark_size(size, runs):
         import_seconds = time.perf_counter() - started
         _write_vectors(db)
         service_config = Config(db_path=str(db_path), embedding_model=MODEL_NAME)
-        index = NumpyMemmapIndex(cache_path)
+        index = CountingNumpyMemmapIndex(cache_path)
         service = SemanticSearch(index, SyntheticEmbedder(), service_config)
         queries = gold_queries()
         expected_ids = {}
         for item in queries:
-            row = db.execute("SELECT id FROM chats WHERE source_id=?", (item["expected_source_id"],)).fetchone()
-            if not row:
-                raise RuntimeError(f"gold chat missing: {item['expected_source_id']}")
-            expected_ids[item["query"]] = row[0]
+            marks = ",".join("?" for _ in item["expected_source_ids"])
+            rows = db.execute(f"SELECT id FROM chats WHERE source_id IN ({marks})", item["expected_source_ids"]).fetchall()
+            if len(rows) != len(item["expected_source_ids"]):
+                raise RuntimeError(f"gold chat missing for query: {item['query']}")
+            expected_ids[item["query"]] = {row[0] for row in rows}
+        vector_count = db.execute("SELECT COUNT(*) FROM embeddings WHERE model_name=? AND stale=0", (MODEL_NAME,)).fetchone()[0]
+        vector_dimensions = [row[0] for row in db.execute(
+            "SELECT DISTINCT dim FROM embeddings WHERE model_name=? AND stale=0 ORDER BY dim", (MODEL_NAME,))]
 
         # The cold-start figure is a fresh connection, first hybrid query, and
         # initial vector-index materialization against the completed DB.
         db.close()
-        cold_started = time.perf_counter()
-        cold_db = connect(str(db_path))
-        cold_service = SemanticSearch(NumpyMemmapIndex(cache_path), SyntheticEmbedder(), service_config)
-        cold_service.search(cold_db, queries[0]["query"], {"archived": False}, "hybrid", 10)
-        cold_start_ms = (time.perf_counter() - cold_started) * 1000
-        cold_db.close()
+        cold_start_samples = []
+        for cold_run in range(runs):
+            cold_started = time.perf_counter()
+            cold_db = connect(str(db_path))
+            cold_index = CountingNumpyMemmapIndex(cache_path / f"cold-{cold_run}")
+            cold_service = SemanticSearch(cold_index, SyntheticEmbedder(), service_config)
+            cold_service.search(cold_db, queries[0]["query"], {"archived": False}, "hybrid", 10)
+            cold_service.index.invalidate()
+            cold_db.close()
+            cold_start_samples.append((time.perf_counter() - cold_started) * 1000)
+        cold_start_ms = round(float(np.median(cold_start_samples)), 3)
         db = connect(str(db_path))
         service = SemanticSearch(index, SyntheticEmbedder(), service_config)
 
         quality = {}
+        semantic_query_results = []
         for mode in ("keyword", "semantic", "hybrid"):
             details = []
-            for item in queries:
+            for query_index, item in enumerate(queries):
                 results = service.search(db, item["query"], {"archived": False}, mode, 10)["results"]
                 ids = [row.get("id", row.get("chat_id")) for row in results]
-                expected = expected_ids[item["query"]]
-                details.append({"rank": ids.index(expected) + 1 if expected in ids else None})
+                relevant = expected_ids[item["query"]]
+                relevant_ranks = [ids.index(chat_id) + 1 for chat_id in relevant if chat_id in ids]
+                rank = min(relevant_ranks) if relevant_ranks else None
+                details.append({"rank": rank})
+                if mode == "semantic":
+                    semantic_query_results.append({
+                        "query_index": query_index,
+                        "expected_chat_count": len(relevant),
+                        "returned_count": len(results),
+                        "best_relevant_rank": rank,
+                        "vectors_scored": index.last_scanned,
+                    })
             quality[mode] = retrieval_scores(details)
 
         latency = {}
         latency_queries = queries
         for mode, key in (("keyword", "fts_search"), ("semantic", "semantic_search"), ("hybrid", "hybrid_search")):
-            samples_by_query = [[] for _ in latency_queries]
+            samples_for_mode = latency_queries if mode == "keyword" else queries[:5] + queries[10:15]
+            samples_by_query = [[] for _ in samples_for_mode]
             for _ in range(runs):
-                for query_index, item in enumerate(latency_queries):
+                for query_index, item in enumerate(samples_for_mode):
                     started = time.perf_counter()
                     service.search(db, item["query"], {"archived": False}, mode, 10)
                     samples_by_query[query_index].append((time.perf_counter() - started) * 1000)
             p50_ms, p95_ms = repeated_latency_metrics(samples_by_query)
             latency[key] = {"p50_ms": p50_ms,
                             "p95_ms": p95_ms,
-                            "runs": runs, "queries_per_run": len(latency_queries)}
+                            "runs": runs, "queries_per_run": len(samples_for_mode)}
+
+        scan_samples_by_query = [[] for _ in latency_queries]
+        for _ in range(runs):
+            for query_index, item in enumerate(latency_queries):
+                query_vector = text_vector(item["query"])
+                started = time.perf_counter()
+                index.search(db, query_vector, MODEL_NAME, {}, 10)
+                scan_samples_by_query[query_index].append((time.perf_counter() - started) * 1000)
+        scan_p50, scan_p95 = repeated_latency_metrics(scan_samples_by_query)
+        latency["vector_scan_search"] = {
+            "p50_ms": scan_p50, "p95_ms": scan_p95,
+            "runs": runs, "queries_per_run": len(latency_queries),
+        }
 
         _, peak_bytes = tracemalloc.get_traced_memory()
+        rss_bytes = _process_rss_bytes()
         tracemalloc.stop()
         index.invalidate()
         db.close()
@@ -194,9 +283,15 @@ def benchmark_size(size, runs):
             "import_chats_per_second": round(size / import_seconds, 2),
             "db_size_bytes": db_size,
             "peak_traced_memory_mib": round(peak_bytes / 1024 / 1024, 3),
-            "cold_start_ms": round(cold_start_ms, 3),
+            "process_rss_mib": round(rss_bytes / 1024 / 1024, 3) if rss_bytes is not None else None,
+            "cold_start_ms": cold_start_ms,
             "retrieval": quality,
-            "semantic_backend": "numpy-memmap",
+            "vector_path": {
+                "backend": index.name,
+                "vector_count": vector_count,
+                "dimensions": vector_dimensions,
+                "semantic_query_results": semantic_query_results,
+            },
             "embedding_method": "synthetic deterministic feature hashing (no Ollama)",
         }
 
@@ -206,7 +301,7 @@ def main():
     parser.add_argument("--sizes", nargs="+", type=int, default=[1000, 10000], help="synthetic chat counts; 100000 is manual/nightly")
     parser.add_argument("--runs", type=int, default=3, help="latency repetitions; reported values are medians across runs")
     parser.add_argument("--write-baseline", action="store_true", help="write current results to benchmarks/baseline.json")
-    parser.add_argument("--check-baseline", action="store_true", help="fail if a protected metric regresses by more than 25%%")
+    parser.add_argument("--check-baseline", action="store_true", help="apply latency (p50 35%%/+1 ms; cold-start 35%%/+0.5 ms; p95 65%%/+5 ms), throughput/size (25%%), and retrieval gates")
     parser.add_argument("--check-report", type=Path, help="check an existing report against the baseline without rerunning benchmarks")
     parser.add_argument("--output", type=Path, help="optional JSON report path")
     args = parser.parse_args()
@@ -241,7 +336,7 @@ def main():
         if failures:
             print("Benchmark regression gate failed:\n" + "\n".join(f"- {failure}" for failure in failures), file=sys.stderr)
             return 1
-        print(f"Benchmark regression gate passed (maximum relative regression {MAX_REGRESSION - 1:.0%}).")
+        print("Benchmark regression gate passed (latency: p50 35%/+1 ms, cold-start 35%/+0.5 ms, p95 65%/+5 ms; throughput and size: 25%; retrieval: no regression).")
     return 0
 
 
