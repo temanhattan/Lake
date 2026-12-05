@@ -76,6 +76,19 @@ load, but it remains a material scale concern.
 The benchmark uses Lake's real per-chat importer and FTS indexing. Track 2
 should investigate this path; it was not changed in Track 0.
 
+### Track 2 known issue: query time outside vector scan
+
+At 1k–10k, semantic and hybrid p50 measurements ranged roughly 155–215 ms,
+while the direct NumPy vector scan took about 2–4 ms. The vector scan therefore
+accounts for only about 1–2% of the measured end-to-end latency; roughly 98%
+is outside that scan. End-to-end p50 was sometimes lower at 10k than at 1k,
+pointing to substantial fixed per-query costs and run-to-run host variance.
+Potential costs to profile include memmap open/index load, embedder setup, and
+result/snippet hydration. These are investigation leads, not verified causes.
+Across recorded runs, semantic p50 varied approximately 124–226 ms and hybrid
+p50 approximately 127–243 ms. Track 2 should profile and reduce these costs;
+no query-path optimization was made here.
+
 ## CI behavior and baseline
 
 Before the addendum, the `benchmark` job ran on `ubuntu-latest` with Python
