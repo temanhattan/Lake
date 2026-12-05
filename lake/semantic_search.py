@@ -85,8 +85,8 @@ class SemanticSearch:
             return {"results":[dict(r) for r in rows],"mode":mode,"backend":None,"rerank_latency_ms":None}
         keyword_rows=[];semantic_rows=[];vector_error=None
         if mode=="hybrid":
-            from .db import connect
-            kw_conn=connect(self.config.db_path);vec_conn=connect(self.config.db_path)
+            from .db import connect_readonly
+            kw_conn=connect_readonly(self.config.db_path);vec_conn=connect_readonly(self.config.db_path)
             with ThreadPoolExecutor(max_workers=2) as pool:
                 try:
                     future_kw=pool.submit(lambda:[dict(r) for r in keyword_search(kw_conn,query,filters,limit=limit*5)])

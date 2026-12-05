@@ -40,6 +40,10 @@ usually read or modify them.
 
 - The HTTP server binds to `127.0.0.1`, checks Host on requests, rejects
   non-local Origin/Referer values, and requires Origin or Referer for POST.
+- GET request connections use SQLite `mode=ro` plus `PRAGMA query_only=ON`;
+  hybrid search's auxiliary connections are also opened read-only. State
+  changing handlers are only on POST routes, which pass Host and Origin/Referer
+  checks before reading bodies.
 - Responses use `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`.
   Imported fields used by current UI templates are generally escaped before
   insertion; transcript markdown is rendered as escaped text plus limited

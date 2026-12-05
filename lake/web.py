@@ -21,11 +21,23 @@ class Handler(BaseHTTPRequestHandler):
     db=None; config=None; jobs=None; embeddings=None; semantic=None
     def setup(self):
         super().setup()
-        from .db import connect
-        self.db=connect(self.config.db_path)
+        self.db=None
+        self._manage_request_db=True
+        self._db_readonly=None
     def finish(self):
-        try: self.db.close()
+        try:
+            if self.db is not None: self.db.close()
         finally: super().finish()
+    def _ensure_db(self, read_only):
+        if getattr(self,"_manage_request_db",False):
+            if self.db is not None and self._db_readonly!=read_only:
+                self.db.close(); self.db=None
+            if self.db is None:
+                from .db import connect, connect_readonly
+                self.db=(connect_readonly if read_only else connect)(self.config.db_path)
+                self._db_readonly=read_only
+        elif self.db is not None:
+            self.db.execute("PRAGMA query_only="+("ON" if read_only else "OFF"))
     def log_message(self, fmt, *args): pass
     def send_response(self, code, message=None):
         self._security_headers_added=False
@@ -133,6 +145,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         security_error=self._request_security_error()
         if security_error:return security_error
+        self._ensure_db(True)
         u=urllib.parse.urlsplit(self.path); path=u.path; q=urllib.parse.parse_qs(u.query)
         if path in {"/","/welcome","/design-system"}:
             page=(STATIC/"index.html").read_text(encoding="utf-8")
@@ -196,6 +209,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         security_error=self._request_security_error(state_changing=True)
         if security_error:return security_error
+        self._ensure_db(False)
         path=urllib.parse.urlsplit(self.path).path
         try:
             content_length=self._content_length(path)
