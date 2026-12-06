@@ -7,6 +7,13 @@
 
 **Your conversations, close at hand.** A private, local-first archive for ChatGPT and Claude conversations.
 
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/hero-poster.png">
+  <img src="docs/assets/hero-fishing-lake.gif" alt="A pixel-art dusk lake where a figure on a dock casts a line and hooks a document." width="640">
+</picture>
+
+*Chats sink into Lake; fish out the one you need.*
+
 [![CI](https://github.com/temanhattan/Lake/actions/workflows/ci.yml/badge.svg)](https://github.com/temanhattan/Lake/actions/workflows/ci.yml)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-146b60)](https://www.python.org/)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-146b60?labelColor=26332f)](LICENSE)
