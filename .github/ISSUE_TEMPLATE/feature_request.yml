@@ -1,0 +1,24 @@
+name: Feature request
+description: Suggest a focused change to Lake.
+title: "feature: "
+body:
+  - type: markdown
+    attributes:
+      value: "Please describe the user problem. Do not attach real conversation data or credentials."
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem should this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe a small example with fictional content.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered

@@ -203,10 +203,9 @@ protected as private data.
 
 ## Open questions
 
-- CI verification and hash-pinned dependency lock generation remain pending
-  the scoped GitHub and package-index checks.
 - SQLCipher and keyring remain deferred; see
   [SECURITY_PROPOSALS.md](SECURITY_PROPOSALS.md). OS full-disk encryption is
   the current recommendation.
-- Hash-pinned dependency lock generation remains approved but deferred until
-  package-index access is explicitly available.
+- CI installs the committed hash-pinned locks on Windows and Ubuntu with
+  Python 3.11 and 3.12; the lock refresh procedure is in
+  [DEPENDENCIES.md](DEPENDENCIES.md).

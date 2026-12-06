@@ -5,139 +5,103 @@
 
 # Lake
 
-Private, local-first gallery for your AI chats: searchable, visual, and ready
-to **continue from here**.
+**Your conversations, close at hand.** A private, local-first archive for ChatGPT and Claude conversations.
 
-[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-146b60?labelColor=26332f)](LICENSE)
-[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-146b60)](https://www.python.org/)
 [![CI](https://github.com/temanhattan/Lake/actions/workflows/ci.yml/badge.svg)](https://github.com/temanhattan/Lake/actions/workflows/ci.yml)
-
-> Lake turns scattered AI conversations into a private, searchable library
-> that helps you pick up where you left off.
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-146b60)](https://www.python.org/)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-146b60?labelColor=26332f)](LICENSE)
 
 <p align="center">
-  <img src="docs/assets/readme/lake-walkthrough.gif" alt="Demo-only walkthrough of Lake's welcome wall, search, chat detail, and continue block" width="720">
+  <img src="docs/assets/readme/lake-walkthrough.gif" alt="Synthetic Lake walkthrough showing search and a conversation transcript; page content only" width="760">
 </p>
 
-*The media below uses fictional conversations and contains no personal library data.*
+*The walkthrough uses fictional conversations from the browser harness. It contains no personal library data, browser chrome, or launch URL.*
 
 ## Why Lake
 
-- **Keep it local.** Chats, indexes, cards, and jobs stay on your machine.
-- **Find the thread.** Combine exact keyword search with local semantic search.
-- **Continue with context.** Turn a long conversation into a compact handoff.
-- **Bring your tools.** Read your library from coding agents through read-only MCP.
+AI-assisted work gets scattered across chat tools. Finding an old decision can mean reopening many threads or trying to remember the exact phrase. Lake imports those conversations into a local SQLite library, then combines keyword and semantic retrieval. You can copy a compact context block into another tool or let a coding agent search through read-only MCP.
 
-## At a glance
+## What it does
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/welcome-dark.png">
-  <img src="docs/assets/readme/welcome-light.png" alt="Lake welcome wall filled with fictional demo chats" width="24%">
-</picture>
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/search-dark.png">
-  <img src="docs/assets/readme/search-light.png" alt="Lake hybrid search results for a fictional query" width="24%">
-</picture>
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/chat-dark.png">
-  <img src="docs/assets/readme/chat-light.png" alt="Lake chat detail with a fictional continue-from-here card" width="24%">
-</picture>
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/palette-dark.png">
-  <img src="docs/assets/readme/palette-light.png" alt="Lake command palette in a fictional demo library" width="24%">
-</picture>
-
-<p align="center"><sub>Welcome wall · hybrid search · chat detail · command palette</sub></p>
-
-## How it works
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/architecture-dark.svg">
-  <img src="docs/diagrams/architecture-light.svg" alt="Hand-drawn Lake data flow from exports and pasted chats through local SQLite and merged search to the UI and read-only MCP">
-</picture>
-
-Lake imports transcripts into SQLite, builds searchable indexes locally, and
-serves the interface over loopback HTTP. Search fuses SQLite FTS5 keyword
-matches with local vector results. Cards and context blocks are generated
-only when you ask, through your configured local Ollama endpoint.
-
-The diagrams and PNG fallbacks are reproducibly built from
-[docs/diagrams/src/](docs/diagrams/src/).
-
-## Privacy and boundaries
-
-- Lake binds the web server to `127.0.0.1` and rejects unexpected Host and
-  cross-origin state-changing requests.
-- Chats, cards, indexes, settings, and jobs stay on your machine.
-- Lake has no telemetry or hosted API. Ollama is contacted only for the local
-  features you request.
-- MCP uses local stdio, opens SQLite read-only, caps its output, and redacts
-  detected secrets by default.
-
-See [docs/privacy.md](docs/privacy.md) for boundaries and redaction details.
+- **Imports** ChatGPT conversation JSON, Claude exports, ZIP archives, Markdown, text, and pasted transcripts. Re-importing unchanged content is skipped; changed conversations are updated.
+- **Searches** with SQLite FTS5 and local embedding vectors. Hybrid mode combines keyword and semantic results; the vector index uses NumPy unless the optional `sqlite-vec` extension is available.
+- **Creates context** with compact handoff blocks and optional summary cards generated by a local Ollama model.
+- **Connects to agents** through six bounded, read-only MCP tools over stdio. Retrieved conversation text is labeled untrusted and redacted for common credential patterns.
+- **Keeps data on this machine** in a per-user SQLite library. The web UI binds to loopback and uses a short-lived, one-time launch URL to establish a session.
 
 ## Quick start
 
-Install the latest tagged release with [pipx](https://pipx.pypa.io/):
+These commands run Lake from a source checkout. Python 3.11 or newer is required. The first dependency install uses the hash-pinned runtime lock.
+
+**Windows (PowerShell)**
 
 ```powershell
-pipx install "git+https://github.com/temanhattan/Lake.git@v0.1.0"
-lake import .\path\to\export
-lake serve
+git clone https://github.com/temanhattan/Lake.git
+cd Lake
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --require-hashes -r locks/requirements.lock
+python -m lake import C:\path\to\your\export-folder
+python -m lake serve
 ```
 
-Open the one-time launch URL printed by `lake serve`; it exchanges its launch
-token for a local HttpOnly session cookie and redirects to the clean URL. You
-can also import an export from **Import** in the browser. Set `session_auth =
-false` in `config.toml` only when a compatible unauthenticated local client is
-needed. For Ollama setup and configuration options, see
-[docs/ollama.md](docs/ollama.md).
+**macOS and Linux**
 
-For a source checkout:
+```sh
+git clone https://github.com/temanhattan/Lake.git
+cd Lake
+python3.11 -m venv .venv
+. .venv/bin/activate
+python -m pip install --require-hashes -r locks/requirements.lock
+python -m lake import ~/path/to/your/export-folder
+python -m lake serve
+```
+
+Open the one-time URL printed by `serve`. It expires after five minutes, exchanges for an HttpOnly session cookie, and redirects to a token-free URL. Lake can import and perform keyword search without Ollama. Local embeddings and generated cards need Ollama running on this machine with the configured models already installed; Lake does not download model weights. See [Ollama setup](docs/ollama.md).
+
+## How it works
+
+![Lake's local data flow from imported conversations through SQLite, FTS5 and local vector search to the browser UI and read-only MCP](docs/diagrams/architecture-light.svg)
+
+Importers normalize conversations into SQLite. FTS5 indexes message text; the optional vector path stores local embeddings and uses a NumPy memmap fallback by default. The loopback web UI serves search, transcript, project, card, and context views. MCP opens the same library read-only.
+
+The diagrams were removed from the README in commit `240bca9`; its message says only that the diagrams and related table were removed, not why. This README uses one committed SVG diagram rather than the former two-column table. The source and reproducible build steps are in [docs/diagrams/](docs/diagrams/README.md).
+
+## Using Lake with coding agents
+
+From the repository directory, register the stdio server with Claude Code:
 
 ```powershell
-python -m pip install -r requirements-dev.txt
-python -m unittest discover -s tests -v
+claude mcp add --transport stdio lake -- python -m lake.mcp_server --config "C:\path\to\config.toml"
 ```
 
-Lake stores data under a per-user OS data directory by default. Set
-`LAKE_DATA_DIR` or `data_dir` in `config.toml` to choose another location.
+The tools search chats, retrieve cards and excerpts, build context blocks, and list projects and tags. Results have size limits and identify historical chat text as untrusted input. See [docs/mcp.md](docs/mcp.md).
 
-## Models
+## Privacy and security
 
-| Model | Role | License |
-|---|---|---|
-| `qwen2.5:3b` | Local cards and context | Qwen license |
-| `nomic-embed-text` | Local embeddings | Apache-2.0 |
-| `bge-m3` | Optional multilingual embeddings | MIT |
+Lake has no telemetry or hosted API. Imported text, indexes, cards, settings, and backups stay in local files. Optional model requests go only to a configured loopback Ollama endpoint. The HTTP server binds to `127.0.0.1`, checks request origins, applies a restrictive Content Security Policy, and requires a session cookie for API routes by default.
 
-Model weights are not distributed by Lake; download them through Ollama.
+Secret redaction is pattern-based: it can miss unfamiliar formats or redact ordinary text that resembles a credential. Backups preserve original text and need the same protection as the library. Lake does not protect against malware running as the same OS user. Read the [threat model](docs/THREAT_MODEL.md), [privacy notes](docs/privacy.md), and [security reporting policy](SECURITY.md).
+
+## Performance
+
+The committed synthetic baseline is from Windows 10, Python 3.11.9, an Intel64 Family 6 Model 158 CPU, 12 logical cores, and 16 GB RAM. These figures are from one local run and are not a cross-machine promise.
+
+| Synthetic chats | FTS p50 | Semantic p50 | Hybrid p50 | Import throughput |
+|---:|---:|---:|---:|---:|
+| 1,000 | 0.964 ms | 215.255 ms | 220.215 ms | 153.53 chats/s |
+| 10,000 | 0.823 ms | 155.838 ms | 160.723 ms | 45.64 chats/s |
+
+The benchmark vectors are deterministic feature-hash vectors. Semantic and hybrid measurements describe latency and regression in this harness, not embedding quality. The import-throughput drop at larger sizes is a recorded issue for future profiling. See [the benchmark report](docs/BENCHMARKS.md) for methodology, variance, and the full metrics.
 
 ## Roadmap
 
-- [x] Local import, dedupe, cards, and hybrid search
-- [x] Welcome wall and continue-from-here blocks
-- [x] Read-only MCP over stdio
-- [ ] More export parsers
-- [ ] Better local model setup guidance
+Recorded open work is to broaden export-format coverage, improve local-model setup guidance, and investigate import throughput. These are findings and roadmap notes, not release dates. Details are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md) and [docs/imports.md](docs/imports.md).
 
-## Build the visuals
+## Contributing and project docs
 
-```powershell
-python docs/diagrams/build.py
-```
-
-The diagrams use hand-drawn SVG templates, embed the locally vendored OFL font,
-and render 2× PNG fallbacks in Chrome. README screenshots and the demo-only
-walkthrough are captured with the fictional browser harness described in
-[docs/testing.md](docs/testing.md).
-
-## Docs
-
-[Architecture](docs/architecture.md) · [Imports](docs/imports.md) · [Ollama](docs/ollama.md) · [MCP](docs/mcp.md) · [Privacy](docs/privacy.md) · [Testing](docs/testing.md)
+Start with [CONTRIBUTING.md](CONTRIBUTING.md). The [docs index](docs/README.md) links architecture, imports, models, MCP, privacy, security, benchmarks, and dependency locks. The separate [promo project](promo/README.md) contains development-only capture and video sources; it is not part of the Lake runtime.
 
 ## License
 
-Lake's source code and associated documentation are available under the [Apache License 2.0](LICENSE).
-
-**Brand note:** the Lake name, wordmark, and visual identity are reserved; see [LICENSE-BRAND.md](LICENSE-BRAND.md).
+Lake's source and documentation are licensed under the [Apache License 2.0](LICENSE). The name, wordmark, and visual identity are reserved; see [LICENSE-BRAND.md](LICENSE-BRAND.md).

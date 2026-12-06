@@ -5,10 +5,27 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "lake-local"
 version = "0.1.0"
-description = "Private, local-first gallery for AI chats"
+description = "Private, local-first searchable archive for ChatGPT and Claude conversations"
 readme = "README.md"
 requires-python = ">=3.11"
 license = {file = "LICENSE"}
+authors = [{name = "Zeyad Saad"}]
+keywords = ["ChatGPT", "Claude", "chat archive", "local-first", "SQLite", "FTS5", "hybrid search", "MCP", "Ollama"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Environment :: Web Environment",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: Apache Software License",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Database",
+  "Topic :: Internet :: WWW/HTTP :: HTTP Servers",
+  "Topic :: Text Processing :: Indexing",
+]
+urls = {Homepage = "https://github.com/temanhattan/Lake#readme", Repository = "https://github.com/temanhattan/Lake", Documentation = "https://github.com/temanhattan/Lake/tree/master/docs", Issues = "https://github.com/temanhattan/Lake/issues", Changelog = "https://github.com/temanhattan/Lake/blob/master/CHANGELOG.md", Security = "https://github.com/temanhattan/Lake/security/advisories/new"}
 dependencies = [
   "numpy==2.2.6",
   "mcp==1.30.0",

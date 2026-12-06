@@ -1,14 +1,18 @@
 # Testing
 
-Run the application tests with:
+## Unit suite
 
-```powershell
-python -m pip install -r requirements-dev.txt
-python -m unittest discover -s tests -v
-```
+Install the hash-pinned development environment described in [docs/DEPENDENCIES.md](DEPENDENCIES.md), then run from the repository root:
 
-The real-browser suite is development-only. Install its requirements and follow [tests/browser/README.md](../tests/browser/README.md). It uses a temporary SQLite database with fictional chats only and stores screenshots, recordings, and JSON results in the ignored `design-research/` folder.
+    python -m unittest discover -s tests -v
+    python scripts/repo_guards.py --tracked
 
-To capture README media, run `python tests/browser/capture_readme_media.py`. Review every generated image for fictional titles, names, paths, and keys before committing it. The capture script enables demo mode and never opens `data/lake.db`.
+## Browser verification
 
-For semantic quality, `python scripts/evaluate_semantic.py` requires a running local Ollama instance and the configured embedding model. `python scripts/benchmark_semantic.py` reproduces the synthetic 100,000-vector benchmark. Browser and performance claims should be reported with their evidence and environment; headless timings are not laptop measurements.
+The optional Playwright harness uses a temporary database populated only with fictional conversations. It never opens `data/` or the user's configured library. Setup and evidence locations are described in [tests/browser/README.md](../tests/browser/README.md). The browser workflow is optional and runs only when CI is started with `workflow_dispatch`.
+
+The committed README walkthrough and screenshots use synthetic UI data and show page content only. The current repository has no standalone script that recaptures those files directly into `docs/assets/readme/`; see the browser harness and [promo project instructions](../promo/README.md) before updating media. Never include address bars, launch URLs, real chat content, or user paths in screenshots.
+
+## Performance and semantic evaluation
+
+Reproduce the 1k/10k synthetic benchmark with `python scripts/benchmark_lake.py --sizes 1000 10000 --runs 3`. The deterministic feature-hash vectors measure harness latency and regression, not embedding quality. The optional semantic-quality evaluation requires a running local Ollama and already-installed models; do not download models as part of a test run. See [docs/BENCHMARKS.md](BENCHMARKS.md).

@@ -67,22 +67,17 @@ npm run verify:ocr
 
 The report is written to [`reports/VERIFICATION.md`](./reports/VERIFICATION.md).
 
-## Planned renderer
+## Renderer status
 
-The pipeline will use Remotion for deterministic, code-driven scene timing,
-with Playwright for the fictional-library capture and FFmpeg-compatible
-encoding for MP4/GIF outputs. Remotion is MIT licensed; Playwright is Apache
-2.0 licensed. These are development dependencies only. The exact encoder and
-asset licenses will be recorded in [`ASSETS.md`](./ASSETS.md) before renders
-are declared complete.
+The repository contains Remotion scene and render scripts, a Playwright capture
+runner, captions, and generated sound-design sources. These are development-
+only materials, separate from Lake's runtime. Final release review is still
+open: see [`TODO.md`](./TODO.md) and [`ASSETS.md`](./ASSETS.md), especially the
+remaining OCR/privacy/IP review and the unset repository/contact placeholders.
+Do not treat ignored `out/` or `captures/` files as approved release media.
 
 ## Re-render
 
-Once the remaining scenes and render scripts are present:
-
-```powershell
-npm install
-npm run render
-```
+The source scripts are present. After installing the promo project dependencies with `npm ci`, use the render commands above. Keep generated outputs under the ignored `promo/out/` directory; do not run them against a real Lake library.
 
 Rendered media belongs in `promo/out/` and is intentionally ignored by git.
