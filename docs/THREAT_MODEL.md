@@ -60,18 +60,6 @@ usually read or modify them.
 
 ## Residual risks and Phase B findings
 
-### Medium: strict CSP may block runtime style updates
-
-The approved `style-src 'self'` policy is active. Runtime JavaScript still
-sets style values at `lake/static/app.js:35` (busy import button min-width),
-`enhancements.js:16` (empty palette padding), `enhancements.js:18` (logo SVG
-dimensions), `welcome.js:51` (tile tone/reveal variables), and
-`welcome.js:248-250` (welcome transitions). Browser impact could not be
-verified. Smallest fixes: replace fixed styles with CSS classes, use SVG
-width/height attributes or classes for dimensions, represent tile hues with
-classes/data attributes plus external CSS, and use the Web Animations API for
-the welcome transition. The policy has not been weakened.
-
 ### Low: same-user processes retain broad access
 
 The one-time launch URL and session cookie protect ordinary browser requests
@@ -122,7 +110,16 @@ or `javascript:` URLs. The flagged sites classify as follows:
   and reveal timing (group b). It now uses a data attribute, finite CSS hue
   selectors, and reveal-delay classes in external CSS.
 
-No CSP exception was added. Browser behavior remains unverified.
+No CSP exception was added. Chrome 158 was exercised against an isolated,
+synthetic 1,000-chat library. The browser recorded no CSP violations, failed
+requests, JavaScript errors, or attempted external requests. The test covered
+search snippets, transcript rendering, palette categories, project/tag values,
+duplicates, imports, design-system loaders, welcome cards, and transitions.
+The browser test exposed a command-palette Escape dismissal defect; the query
+input now closes the dialog through the existing `closePalette()` helper.
+Screenshots were visually inspected. The walkthrough script is
+`tests/browser/run_security_csp.js`; it clearly skips if the existing Playwright
+install or an installed browser is unavailable.
 
 ### Phase B: loopback session authentication
 
@@ -157,31 +154,55 @@ labels through `textContent`, removing the latent interpolations. No
 `document.write`, `eval`, `new Function`, `outerHTML`, or `srcdoc` DOM sink was
 found in the static JavaScript.
 
-## Message-output redaction inventory
+## HTTP and MCP route inventory
 
-- `/api/search` (keyword, semantic, and hybrid snippets plus card summaries),
-  `/api/chat/<id>`, `/api/welcome/tiles`, `/api/duplicates`, `/api/similar/<id>`,
-  project/filter JSON, and `/api/context/<job>` all pass through `Handler._json`,
-  which recursively applies `redact_tree` when `redact_secrets` is enabled.
-- `/api/card/<id>` POST context responses also use `_json`; generated context
-  job results use the same JSON wrapper when polled.
-- `/api/export/<id>` is the non-JSON HTTP exception: it applies `redact_text`
-  directly to the title and every message before writing Markdown.
-- MCP search snippets and summaries, cards, projects, and tags pass through
-  `_wrap`; context blocks and chat excerpts use `delimited`, which applies the
-  same shared patterns. The MCP output cap is applied after these transforms.
-- `lake/backup.py` intentionally preserves original text in the SQLite backup,
-  JSON export, and Markdown files; backups are the documented redaction
-  exception and should be protected as private data.
+`tests/test_route_inventory.py` compares this classification with every route
+branch in `Handler.do_GET`/`do_POST` and every registered MCP tool. Any added
+route or tool requires an explicit classification. The associated HTTP/MCP
+regression tests place synthetic fake credentials on every message-text path.
 
-The shared JSON-wrapper and direct export paths have regression tests. The
-complete output inventory is documented here because a source-level test cannot
-reliably infer whether a future arbitrary response field contains message text.
+| HTTP route | Classification |
+| --- | --- |
+| `GET /`, `GET /welcome`, `GET /design-system`, `GET /static/` | no message text |
+| `GET /api/search` | returns message text, redacted |
+| `GET /api/welcome/tiles` | returns message text, redacted |
+| `GET /api/duplicates` | returns message text, redacted |
+| `GET /api/similar/<id>` | returns message text, redacted |
+| `GET /api/chat/<id>` | returns message text, redacted |
+| `GET /api/export/<id>` | returns message text, redacted |
+| `GET /api/context/<job>` | returns message text, redacted |
+| `GET /api/projects`, `GET /api/filters` | no message text |
+| `GET /api/embedding-progress`, `GET /api/card-progress` | no message text |
+| `POST /api/import`, `POST /api/import-preview` | no message text |
+| `POST /api/embeddings/retry`, `POST /api/chat/<id>` | no message text |
+| `POST /api/card/<id>` | returns message text, redacted (context action) |
+| `POST /api/project` | no message text |
+
+| MCP tool | Classification |
+| --- | --- |
+| `search_chats` | returns message text, redacted |
+| `get_card` | returns message text, redacted |
+| `get_context_block` | returns message text, redacted |
+| `get_chat_excerpt` | returns message text, redacted |
+| `list_projects`, `list_tags` | no message text |
+
+HTTP JSON message outputs pass through `Handler._json` and its recursive
+`redact_tree` transform, including search snippets/card summaries, transcript
+messages, welcome summaries, duplicate/similar titles and summaries, and
+context blocks. `/api/export/<id>` directly applies `redact_text` to titles
+and message contents. MCP search, cards, context blocks, and excerpts pass
+through `sanitize_text`/`delimited` or `_wrap`, then the output cap. Project
+names, descriptions, and tags are user-supplied metadata, not conversation
+message text; MCP labels those values as untrusted where returned.
+
+`lake/backup.py` intentionally preserves original text in SQLite backups,
+JSON export, and Markdown files. Backups are exempt from redaction and must be
+protected as private data.
 
 ## Open questions
 
-- The strict CSP's runtime style effects need browser verification and the
-  listed style updates need CSS/DOM changes.
+- CI verification and hash-pinned dependency lock generation remain pending
+  the scoped GitHub and package-index checks.
 - SQLCipher and keyring remain deferred; see
   [SECURITY_PROPOSALS.md](SECURITY_PROPOSALS.md). OS full-disk encryption is
   the current recommendation.

@@ -89,6 +89,23 @@ class MCPTests(unittest.TestCase):
         self.assertNotIn(fake,excerpt)
         self.assertIn("[REDACTED SECRET]",excerpt)
 
+    def test_all_mcp_message_text_tools_redact_fake_credentials(self):
+        fake="github_pat_"+"V"*36
+        chat_id=self.ids["Wazuh decoder repair"]
+        self.db.execute("UPDATE messages SET content=? WHERE chat_id=?",("mcp-redaction-marker "+fake,chat_id))
+        self.db.execute("UPDATE cards SET problem=?,result=? WHERE chat_id=?",("Problem "+fake,"Result "+fake,chat_id))
+        reindex_chat(self.db,chat_id);self.db.commit()
+        results={
+            "search_chats":self.service.search_chats("mcp-redaction-marker",mode="keyword"),
+            "get_card":self.service.get_card(chat_id),
+            "get_context_block":self.service.get_context_block(chat_id),
+            "get_chat_excerpt":self.service.get_chat_excerpt(chat_id,0,0),
+        }
+        for tool,payload in results.items():
+            with self.subTest(tool=tool):
+                self.assertNotIn(fake,json.dumps(payload))
+                self.assertIn("[REDACTED SECRET]",json.dumps(payload))
+
     def test_search_snippet_and_summary_redact_fake_credentials(self):
         fake="ghp_"+"R"*36
         chat_id=self.ids["Wazuh decoder repair"]

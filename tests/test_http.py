@@ -78,6 +78,54 @@ class HttpHandlerTests(unittest.TestCase):
         self.h.wfile=io.BytesIO(); self.h.path="/api/export/"+chat_id; self.h.do_GET()
         self.assertNotIn(fake,self.h.wfile.getvalue().decode())
 
+    def test_every_http_message_text_route_redacts_fake_credentials(self):
+        from lake.library import import_chats, reindex_chat
+        message_secret="ghp_"+"N"*36
+        summary_secret="api_key="+"synthetic_key_123456789012345678"
+        safe_ids=[]
+        for i in range(6):
+            import_chats(self.h.db,[{"source":"manual","source_id":f"safe-welcome-{i}","title":f"Safe welcome {i}",
+                "created_at":f"2026-11-{i+1:02d}T00:00:00Z","messages":[{"role":"user","content":f"Synthetic welcome content {i}"}]}])
+            cid=self.h.db.execute("SELECT id FROM chats WHERE source_id=?",(f"safe-welcome-{i}",)).fetchone()[0]
+            safe_ids.append(cid)
+            self.h.db.execute("UPDATE cards SET problem=?,result='Synthetic result',status='ready' WHERE chat_id=?",("Safe summary",cid))
+        self.h.db.execute("UPDATE cards SET problem=?,status='ready' WHERE chat_id=?",(summary_secret,safe_ids[0]))
+        self.h.db.execute("UPDATE chats SET pinned=1 WHERE id=?",(safe_ids[0],))
+        import_chats(self.h.db,[{"source":"manual","source_id":"http-redaction-fixture","title":"Synthetic HTTP redaction fixture",
+            "messages":[{"role":"user","content":"message-redaction-marker "+message_secret}]}])
+        chat_id=self.h.db.execute("SELECT id FROM chats WHERE source_id='http-redaction-fixture'").fetchone()[0]
+        self.h.db.execute("UPDATE cards SET problem=?,result=?,status='ready' WHERE chat_id=?",(summary_secret,summary_secret,chat_id))
+        reindex_chat(self.h.db,chat_id);self.h.db.commit()
+
+        def get(path):
+            self.h.wfile=io.BytesIO();self.h.path=path;self.h.do_GET()
+            return self.h.wfile.getvalue().decode("utf-8")
+        search=get("/api/search?q=message-redaction-marker")
+        self.assertNotIn(message_secret,search)
+        detail=get("/api/chat/"+chat_id)
+        self.assertNotIn(message_secret,detail)
+        tiles=get("/api/welcome/tiles")
+        self.assertIn(safe_ids[0],tiles)
+        self.assertNotIn(summary_secret,tiles)
+        self.assertNotIn(message_secret,tiles)
+
+        class Semantic:
+            def duplicates(self,db,threshold,limit):
+                return {"pairs":[{"left_title":summary_secret,"right_title":"Synthetic safe duplicate"}]}
+            def similar(self,db,requested,limit):
+                return {"results":[{"id":requested,"title":"Synthetic similar chat","problem":summary_secret}]}
+        self.h.semantic=Semantic()
+        self.assertNotIn(summary_secret,get("/api/duplicates"))
+        self.assertNotIn(summary_secret,get("/api/similar/"+chat_id))
+
+        body=json.dumps({"action":"context"}).encode();self.h.rfile=io.BytesIO(body)
+        self.h.headers["Content-Length"]=str(len(body));self.h.headers["Content-Type"]="application/json"
+        self.h.wfile=io.BytesIO();self.h.path="/api/card/"+chat_id;self.h.do_POST()
+        self.assertNotIn(message_secret,self.h.wfile.getvalue().decode("utf-8"))
+        self.h.jobs.context_results["synthetic-job"]={"status":"ready","text":"Synthetic context "+message_secret}
+        self.assertNotIn(message_secret,get("/api/context/synthetic-job"))
+        self.assertNotIn(message_secret,get("/api/export/"+chat_id))
+
     def test_json_response_wrapper_redacts_nested_message_text(self):
         from lake.redaction import redact_text
         fake="AKIA"+"ABCD1234EFGH5678"
