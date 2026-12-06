@@ -24,8 +24,11 @@ def violations(paths):
     return bad
 
 
-def git_paths(mode):
-    command = ["git", "diff", "--cached", "--name-only", "-z"] if mode == "staged" else ["git", "ls-files", "-z"]
+def git_paths(mode, revision_range=None):
+    if revision_range:
+        command = ["git", "diff", "--name-only", "-z", revision_range]
+    else:
+        command = ["git", "diff", "--cached", "--name-only", "-z"] if mode == "staged" else ["git", "ls-files", "-z"]
     result = subprocess.run(command, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     return [item.decode("utf-8", "surrogateescape") for item in result.stdout.split(b"\0") if item]
 
@@ -35,9 +38,11 @@ def main(argv=None):
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--staged", action="store_true")
     group.add_argument("--tracked", action="store_true")
+    parser.add_argument("--range", dest="revision_range", metavar="BASE..HEAD",
+                        help="check changed paths in a Git revision range (names only)")
     args = parser.parse_args(argv)
     mode = "tracked" if args.tracked else "staged"
-    bad = violations(git_paths(mode))
+    bad = violations(git_paths(mode, args.revision_range))
     if bad:
         print("Repository guard rejected generated or private paths:", file=sys.stderr)
         for path in bad:
