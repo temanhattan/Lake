@@ -13,6 +13,11 @@ design-research/
 *.db
 *.sqlite
 *.sqlite3
+*-wal
+*-shm
+.cache/
+.tox/
+.nox/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
