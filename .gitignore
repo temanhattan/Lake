@@ -1,5 +1,6 @@
 build/
 *.egg-info/
+.venv/
 __pycache__/
 *.py[cod]
 config.toml
