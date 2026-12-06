@@ -7,7 +7,8 @@ from .embeddings import EmbeddingQueue
 from .vector_index import create_vector_index
 from .semantic_search import SemanticSearch
 from .web import serve, Handler
-from .library import import_chats, NOW, parse_import
+from .library import import_chats, NOW, parse_import_report
+from .backup import create_backup, restore_backup
 
 def seed(db):
     chats=[]
@@ -22,21 +23,10 @@ def seed(db):
         chats.append({"source":source,"source_id":"seed-"+str(len(chats)+1),"title":title,"created_at":NOW(),"messages":[{"role":"user" if i%2==0 else "assistant","content":v} for i,v in enumerate(lines)]})
     return import_chats(db,chats)
 
-def backup(db,path):
-    out=Path(path); out.mkdir(parents=True,exist_ok=True)
-    target=out/"lake.db"; dst=connect(str(target))
-    db.backup(dst); dst.close()
-    data=[]
-    for chat in db.execute("SELECT * FROM chats ORDER BY created_at"):
-        c=dict(chat); c["messages"]=[dict(m) for m in db.execute("SELECT role,content,created_at FROM messages WHERE chat_id=? ORDER BY idx",(c["id"],))]
-        card=db.execute("SELECT * FROM cards WHERE chat_id=?",(c["id"],)).fetchone(); c["card"]=dict(card) if card else None
-        c["tags"]=[r[0] for r in db.execute("SELECT t.name FROM tags t JOIN chat_tags ct ON ct.tag_id=t.id WHERE ct.chat_id=?",(c["id"],))]
-        data.append(c)
-        md="# "+c["title"]+"\n\n"+"\n\n".join("## "+m["role"].title()+"\n\n"+m["content"] for m in c["messages"])
-        (out/(c["id"]+".md")).write_text(md,encoding="utf-8")
-    export={"projects":[dict(r) for r in db.execute("SELECT * FROM projects")],"chats":data}
-    (out/"chats.json").write_text(json.dumps(export,ensure_ascii=False,indent=2),encoding="utf-8")
-    print(f"Backup written to {out.resolve()}")
+def backup(db,path,overwrite=False):
+    out=create_backup(db,path,overwrite)
+    print(f"Backup written to {out}")
+    return out
 
 def doctor(cfg,db):
     checks=[]
@@ -59,15 +49,27 @@ def main():
     command=args[0] if args else "serve"
     if command in {"doctor","diagnose"}:
         db=connect(cfg.db_path);doctor(cfg,db);db.close();return
-    db=connect(cfg.db_path)
+    if command=="restore":
+        if len(args)<2:raise SystemExit("Usage: python -m lake restore BACKUP_DIR [DB_PATH] [--overwrite]")
+        target=next((value for value in args[2:] if value!="--overwrite"),cfg.db_path)
+        result=restore_backup(args[1],target,overwrite="--overwrite" in args[2:])
+        print(f"Database restored to {result}");return
     if command=="backup":
-        backup(db,args[1] if len(args)>1 else "./backups"); db.close(); return
+        path=next((value for value in args[1:] if value!="--overwrite"),"./backups")
+        db=connect(cfg.db_path)
+        try:backup(db,path,overwrite="--overwrite" in args[1:])
+        finally:db.close()
+        return
+    db=connect(cfg.db_path)
     if command in {"import","import-folder"}:
         folder=Path(args[1] if len(args)>1 else cfg.import_folder)
         total={"added":0,"updated":0,"skipped":0,"failed":[]}
         for file in folder.rglob("*"):
-            if not file.is_file() or file.suffix.lower() not in {".json",".md",".txt"}: continue
-            try: report=import_chats(db,parse_import(file.name,file.read_text(encoding="utf-8-sig")))
+            if not file.is_file() or file.suffix.lower() not in {".json",".md",".txt",".zip"}: continue
+            try:
+                if file.stat().st_size > cfg.max_import_bytes: raise ValueError("Import file is too large")
+                chats, failures=parse_import_report(file.name,file.read_bytes())
+                report=import_chats(db,chats); report["failed"][:0]=failures
             except Exception as exc: report={"added":0,"updated":0,"skipped":0,"failed":[{"title":file.name,"reason":str(exc)}]}
             for key in ("added","updated","skipped"): total[key]+=report[key]
             total["failed"].extend(report["failed"])

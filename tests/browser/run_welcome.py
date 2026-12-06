@@ -88,7 +88,7 @@ def make_server():
     db.commit()
     print("Starting local HTTP handler…", flush=True)
     Handler.db = db
-    Handler.config = Config(db_path=str(db_path), port=0)
+    Handler.config = Config(db_path=str(db_path), port=0, session_auth=False)
     Handler.semantic = Handler.embeddings = Handler.jobs = None
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -145,7 +145,7 @@ def benchmark_endpoint():
     db.executemany("INSERT INTO messages(chat_id,idx,role,content) VALUES(?,?,?,?)", messages)
     db.commit()
     BenchmarkHandler.db = db
-    BenchmarkHandler.config = Config(db_path=str(db_path), port=0)
+    BenchmarkHandler.config = Config(db_path=str(db_path), port=0, session_auth=False)
     BenchmarkHandler.semantic = BenchmarkHandler.embeddings = BenchmarkHandler.jobs = None
     server = ThreadingHTTPServer(("127.0.0.1", 0), BenchmarkHandler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

@@ -1,34 +1,118 @@
-import html, json, mimetypes, re, urllib.parse
+import html, io, json, mimetypes, re, secrets, tempfile, threading, time, urllib.parse
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
+from http.cookies import SimpleCookie, CookieError
 from email.parser import BytesParser
 from email.policy import default
-from .library import (search, chat_detail, parse_import, import_chats, secret_warning,
+from .library import (search, chat_detail, parse_import, parse_import_report, import_chats, secret_warning,
                       context_block, estimate_tokens, reindex_chat, NOW)
 from .welcome import welcome_tiles
+from .redaction import redact_tree, redact_text
 
 STATIC=Path(__file__).parent/"static"
+MAX_JSON_BODY_BYTES=1_000_000
+BODY_CHUNK_BYTES=64*1024
+BOOTSTRAP_TOKEN_TTL_SECONDS=300
+
+
+class RequestBodyError(Exception):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status=status
 
 class Handler(BaseHTTPRequestHandler):
     db=None; config=None; jobs=None; embeddings=None; semantic=None
+    bootstrap_token=None; bootstrap_expires_at=None; session_cookie_token=None; bootstrap_consumed=False
+    bootstrap_lock=threading.Lock()
     def setup(self):
         super().setup()
-        from .db import connect
-        self.db=connect(self.config.db_path)
+        self.db=None
+        self._manage_request_db=True
+        self._db_readonly=None
     def finish(self):
-        try: self.db.close()
+        try:
+            if self.db is not None: self.db.close()
         finally: super().finish()
+    def _ensure_db(self, read_only):
+        if getattr(self,"_manage_request_db",False):
+            if self.db is not None and self._db_readonly!=read_only:
+                self.db.close(); self.db=None
+            if self.db is None:
+                from .db import connect, connect_readonly
+                self.db=(connect_readonly if read_only else connect)(self.config.db_path)
+                self._db_readonly=read_only
+        elif self.db is not None:
+            self.db.execute("PRAGMA query_only="+("ON" if read_only else "OFF"))
     def log_message(self, fmt, *args): pass
+    def send_response(self, code, message=None):
+        self._security_headers_added=False
+        super().send_response(code,message)
+    def _add_security_headers(self):
+        if getattr(self,"_security_headers_added",False): return
+        for name,value in (
+            ("Content-Security-Policy","default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"),
+            ("X-Content-Type-Options","nosniff"),
+            ("Cache-Control","no-store"),
+            ("Referrer-Policy","no-referrer"),
+            ("X-Frame-Options","DENY"),
+            ("Cross-Origin-Opener-Policy","same-origin"),
+            ("Cross-Origin-Resource-Policy","same-origin"),
+            ("Permissions-Policy","camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), accelerometer=(), gyroscope=(), magnetometer=()"),
+        ):
+            self.send_header(name,value)
+        self._security_headers_added=True
+    def end_headers(self):
+        self._add_security_headers()
+        super().end_headers()
     def _send(self, status, body, content_type="application/json; charset=utf-8"):
         if isinstance(body,str): body=body.encode("utf-8")
-        self.send_response(status); self.send_header("Content-Type",content_type); self.send_header("Content-Length",str(len(body))); self.send_header("X-Content-Type-Options","nosniff"); self.send_header("Cache-Control","no-store"); self.end_headers(); self.wfile.write(body)
-    def _json(self, obj, status=200): self._send(status,json.dumps(obj,ensure_ascii=False,default=str),"application/json; charset=utf-8")
+        self._security_headers_added=False
+        self.send_response(status); self.send_header("Content-Type",content_type); self.send_header("Content-Length",str(len(body))); self._add_security_headers(); self.end_headers(); self.wfile.write(body)
+    def _json(self, obj, status=200):
+        if self.config and getattr(self.config,"redact_secrets",True): obj=redact_tree(obj)
+        self._send(status,json.dumps(obj,ensure_ascii=False,default=str),"application/json; charset=utf-8")
     def _local_origin(self, value):
         try:
             parsed=urllib.parse.urlsplit(value)
             return parsed.scheme in {"http","https"} and parsed.hostname in {"localhost","127.0.0.1"} and parsed.port in {None,self.config.port}
         except ValueError:
             return False
+    def _api_auth_error(self, path):
+        if not self.config.session_auth or not path.startswith("/api/"):
+            return False
+        cookie=SimpleCookie()
+        try: cookie.load(self.headers.get("Cookie",""))
+        except CookieError: pass
+        supplied=cookie.get("lake_session")
+        expected=type(self).session_cookie_token
+        try:
+            valid=bool(supplied and expected and secrets.compare_digest(supplied.value,expected))
+        except TypeError:
+            valid=False
+        if valid:return False
+        self._json({"error":"Session authentication required"},401)
+        return True
+    def _exchange_bootstrap_token(self, query):
+        supplied=query.get("lake_token",[""])[0]
+        expected=type(self).bootstrap_token
+        lock=type(self).bootstrap_lock
+        if not supplied or not expected:return False
+        with lock:
+            try: valid=secrets.compare_digest(supplied,expected)
+            except TypeError: valid=False
+            expired=(type(self).bootstrap_expires_at is None or time.time() >= type(self).bootstrap_expires_at)
+            if not valid or type(self).bootstrap_consumed or expired:
+                self._json({"error":"Launch token is invalid"},403)
+                return True
+            type(self).bootstrap_consumed=True
+        cookie=type(self).session_cookie_token
+        self._security_headers_added=False
+        self.send_response(303)
+        self.send_header("Location","/")
+        self.send_header("Set-Cookie",f"lake_session={cookie}; Path=/; HttpOnly; SameSite=Strict")
+        self.send_header("Content-Length","0")
+        self._add_security_headers();self.end_headers()
+        return True
     def _request_security_error(self, state_changing=False):
         host=self.headers.get("Host","")
         try:
@@ -51,8 +135,34 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error":"Origin or Referer required"},403)
             return True
         return False
-    def _body(self):
-        n=int(self.headers.get("Content-Length",0)); return self.rfile.read(min(n,500_000_000))
+    def _content_length(self, path):
+        if self.headers.get("Transfer-Encoding"):
+            raise RequestBodyError(400,"Transfer-Encoding is not supported")
+        lengths=self.headers.get_all("Content-Length",[])
+        if not lengths:
+            raise RequestBodyError(411,"Content-Length is required")
+        if len(lengths)!=1:
+            raise RequestBodyError(400,"Duplicate Content-Length")
+        raw=lengths[0].strip()
+        if not raw or not raw.isascii() or not raw.isdecimal():
+            raise RequestBodyError(400,"Invalid Content-Length")
+        length=int(raw)
+        limit=self.config.max_import_bytes if path=="/api/import" else MAX_JSON_BODY_BYTES
+        if length>limit:
+            raise RequestBodyError(413,"Request body is too large")
+        return length
+    def _copy_body(self, output, length):
+        remaining=length
+        while remaining:
+            chunk=self.rfile.read(min(BODY_CHUNK_BYTES,remaining))
+            if not chunk:
+                raise RequestBodyError(400,"Request body ended before Content-Length bytes were received")
+            output.write(chunk)
+            remaining-=len(chunk)
+    def _read_small_body(self, length):
+        output=io.BytesIO()
+        self._copy_body(output,length)
+        return output.getvalue()
     def _attach_result_tags(self, rows):
         """Attach assigned tags to visible search results in one read-only query."""
         ids=[row.get("id",row.get("chat_id")) for row in rows]
@@ -79,6 +189,10 @@ class Handler(BaseHTTPRequestHandler):
         security_error=self._request_security_error()
         if security_error:return security_error
         u=urllib.parse.urlsplit(self.path); path=u.path; q=urllib.parse.parse_qs(u.query)
+        if self.config.session_auth and path in {"/","/welcome","/design-system"} and "lake_token" in q:
+            return self._exchange_bootstrap_token(q)
+        if self._api_auth_error(path):return
+        self._ensure_db(True)
         if path in {"/","/welcome","/design-system"}:
             page=(STATIC/"index.html").read_text(encoding="utf-8")
             page=page.replace('content="width=device-width,initial-scale=1"','content="width=device-width,initial-scale=1,viewport-fit=cover"')
@@ -128,7 +242,9 @@ class Handler(BaseHTTPRequestHandler):
             if ids:
                 wanted={int(v) for v in ids.split(",") if v.isdigit()}
                 d["messages"]=[m for m in d["messages"] if m["id"] in wanted]
-            lines=["# "+d["chat"]["title"],""]+[f"## {m['role'].title()}\n\n{m['content']}\n" for m in d["messages"]]
+            redact=getattr(self.config,"redact_secrets",True)
+            title=redact_text(d["chat"]["title"]) if redact else d["chat"]["title"]
+            lines=["# "+title,""]+[f"## {m['role'].title()}\n\n{redact_text(m['content']) if redact else m['content']}\n" for m in d["messages"]]
             return self._send(200,"\n".join(lines),"text/markdown; charset=utf-8")
         if path=="/api/projects": return self._json([dict(r) for r in self.db.execute("SELECT * FROM projects ORDER BY name")])
         if path=="/api/filters":
@@ -142,24 +258,52 @@ class Handler(BaseHTTPRequestHandler):
         security_error=self._request_security_error(state_changing=True)
         if security_error:return security_error
         path=urllib.parse.urlsplit(self.path).path
+        if self._api_auth_error(path):return
+        self._ensure_db(False)
+        try:
+            content_length=self._content_length(path)
+        except RequestBodyError as exc:
+            return self._json({"error":str(exc)},exc.status)
         if path=="/api/import":
-            raw=self._body(); ctype=self.headers.get("Content-Type","")
-            if "multipart/form-data" in ctype:
-                msg=BytesParser(policy=default).parsebytes((f"Content-Type: {ctype}\r\nMIME-Version: 1.0\r\n\r\n".encode()+raw))
-                items=[]
-                for part in msg.iter_parts():
-                    if part.get_filename(): items.append((part.get_filename(),part.get_payload(decode=True).decode("utf-8-sig",errors="replace")))
-                if not items:
-                    text=next((p.get_content() for p in msg.iter_parts() if p.get_content_disposition()!="attachment"),"")
-                    items=[("Pasted transcript.txt",text)]
-            else:
-                obj=json.loads(raw or b"{}"); items=[(obj.get("filename","Pasted transcript.txt"),obj.get("text",""))]
+            ctype=self.headers.get("Content-Type","")
+            try:
+                with tempfile.TemporaryFile(mode="w+b") as body_file:
+                    multipart="multipart/form-data" in ctype.lower()
+                    if multipart:
+                        if "\r" in ctype or "\n" in ctype:
+                            raise RequestBodyError(400,"Invalid Content-Type")
+                        body_file.write(f"Content-Type: {ctype}\r\nMIME-Version: 1.0\r\n\r\n".encode("ascii",errors="strict"))
+                    self._copy_body(body_file,content_length)
+                    body_file.seek(0)
+                    if multipart:
+                        msg=BytesParser(policy=default).parse(body_file)
+                        items=[]
+                        for part in msg.iter_parts():
+                            if part.get_filename():
+                                payload=part.get_payload(decode=True) or b""
+                                items.append((part.get_filename(),payload))
+                        if not items:
+                            text=next((p.get_content() for p in msg.iter_parts() if p.get_content_disposition()!="attachment"),"")
+                            items=[("Pasted transcript.txt",text)]
+                    else:
+                        if content_length:
+                            with io.TextIOWrapper(body_file,encoding="utf-8-sig") as stream:
+                                obj=json.load(stream)
+                        else:
+                            obj={}
+                        if not isinstance(obj,dict):
+                            raise RequestBodyError(400,"Import request must be a JSON object")
+                        items=[(str(obj.get("filename","Pasted transcript.txt")),str(obj.get("text","")))]
+            except RequestBodyError as exc:
+                return self._json({"error":str(exc)},exc.status)
+            except (ValueError,UnicodeError,LookupError) as exc:
+                return self._json({"error":f"Invalid import request: {exc}"},400)
             total={"added":0,"updated":0,"skipped":0,"failed":[]}
             for name,text in items:
                 try:
-                    chats=parse_import(name,text); report=import_chats(self.db,chats)
+                    chats, parse_failures=parse_import_report(name,text); report=import_chats(self.db,chats)
                     for k in ("added","updated","skipped"): total[k]+=report[k]
-                    total["failed"].extend(report["failed"])
+                    total["failed"].extend(parse_failures); total["failed"].extend(report["failed"])
                     for chat_id in report.get("queued",[]): self.jobs.enqueue(chat_id)
                     if self.embeddings:
                         for chat_id in report.get("changed",[]):self.embeddings.enqueue_chat(chat_id)
@@ -167,10 +311,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(total)
         if path=="/api/import-preview":
             try:
-                obj=json.loads(self._body() or b"{}")
+                obj=json.loads(self._read_small_body(content_length) or b"{}")
                 return self._json({"secret_warning":secret_warning(obj.get("text",""))})
             except Exception:return self._json({"error":"Invalid preview request"},400)
-        try: obj=json.loads(self._body() or b"{}")
+        try: obj=json.loads(self._read_small_body(content_length) or b"{}")
         except Exception: return self._json({"error":"Invalid JSON"},400)
         if path=="/api/embeddings/retry":
             if not self.embeddings:return self._json({"error":"Semantic search is not initialized"},503)
@@ -239,6 +383,19 @@ class Handler(BaseHTTPRequestHandler):
 def serve(db,config,jobs):
     Handler.db,Handler.config,Handler.jobs=db,config,jobs
     host="127.0.0.1" # Local-only binding is a privacy invariant.
+    if config.session_auth:
+        with Handler.bootstrap_lock:
+            Handler.bootstrap_token=secrets.token_urlsafe(32)
+            Handler.bootstrap_expires_at=time.time()+BOOTSTRAP_TOKEN_TTL_SECONDS
+            Handler.session_cookie_token=secrets.token_urlsafe(32)
+            Handler.bootstrap_consumed=False
+        launch_url=f"http://{host}:{config.port}/?lake_token={Handler.bootstrap_token}"
+    else:
+        Handler.bootstrap_token=None
+        Handler.bootstrap_expires_at=None
+        Handler.session_cookie_token=None
+        Handler.bootstrap_consumed=False
+        launch_url=f"http://{host}:{config.port}/"
     server=ThreadingHTTPServer((host,config.port),Handler)
-    print(f"Lake is ready at http://{host}:{config.port}")
+    print(f"Lake is ready at {launch_url}")
     server.serve_forever()
