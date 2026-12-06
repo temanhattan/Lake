@@ -1,4 +1,4 @@
-import html, io, json, mimetypes, re, secrets, tempfile, threading, urllib.parse
+import html, io, json, mimetypes, re, secrets, tempfile, threading, time, urllib.parse
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 from http.cookies import SimpleCookie, CookieError
@@ -12,6 +12,7 @@ from .redaction import redact_tree, redact_text
 STATIC=Path(__file__).parent/"static"
 MAX_JSON_BODY_BYTES=1_000_000
 BODY_CHUNK_BYTES=64*1024
+BOOTSTRAP_TOKEN_TTL_SECONDS=300
 
 
 class RequestBodyError(Exception):
@@ -21,7 +22,7 @@ class RequestBodyError(Exception):
 
 class Handler(BaseHTTPRequestHandler):
     db=None; config=None; jobs=None; embeddings=None; semantic=None
-    bootstrap_token=None; session_cookie_token=None; bootstrap_consumed=False
+    bootstrap_token=None; bootstrap_expires_at=None; session_cookie_token=None; bootstrap_consumed=False
     bootstrap_lock=threading.Lock()
     def setup(self):
         super().setup()
@@ -99,8 +100,9 @@ class Handler(BaseHTTPRequestHandler):
         with lock:
             try: valid=secrets.compare_digest(supplied,expected)
             except TypeError: valid=False
-            if not valid or type(self).bootstrap_consumed:
-                self._json({"error":"Launch token is invalid or already used"},403)
+            expired=(type(self).bootstrap_expires_at is None or time.time() >= type(self).bootstrap_expires_at)
+            if not valid or type(self).bootstrap_consumed or expired:
+                self._json({"error":"Launch token is invalid"},403)
                 return True
             type(self).bootstrap_consumed=True
         cookie=type(self).session_cookie_token
@@ -384,11 +386,13 @@ def serve(db,config,jobs):
     if config.session_auth:
         with Handler.bootstrap_lock:
             Handler.bootstrap_token=secrets.token_urlsafe(32)
+            Handler.bootstrap_expires_at=time.time()+BOOTSTRAP_TOKEN_TTL_SECONDS
             Handler.session_cookie_token=secrets.token_urlsafe(32)
             Handler.bootstrap_consumed=False
         launch_url=f"http://{host}:{config.port}/?lake_token={Handler.bootstrap_token}"
     else:
         Handler.bootstrap_token=None
+        Handler.bootstrap_expires_at=None
         Handler.session_cookie_token=None
         Handler.bootstrap_consumed=False
         launch_url=f"http://{host}:{config.port}/"

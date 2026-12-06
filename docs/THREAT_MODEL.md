@@ -124,10 +124,12 @@ install or an installed browser is unavailable.
 ### Phase B: loopback session authentication
 
 By default, `lake serve` prints a one-time URL containing a random launch
-token. The first valid visit exchanges it for a separate random, HttpOnly,
-SameSite=Strict session cookie and redirects to `/`; `/api/` routes require
-that cookie and use constant-time comparison. `session_auth = false` disables
-this compatibility guard. This reduces access by other OS users and
+token to stdout. It expires after five minutes and can be exchanged only once.
+The first valid visit exchanges it for a separate random, HttpOnly,
+SameSite=Strict session cookie and redirects to `/`; invalid, expired, and
+replayed tokens receive the same generic error. `/api/` routes require that
+cookie and use constant-time comparison. `session_auth = false` disables this
+compatibility guard. This reduces access by other OS users and
 browser-based attackers that cannot read the launch URL or cookie. It does not
 defend against malware running as the same user, which can inspect the
 terminal/browser process or use the user's existing browser session. The
