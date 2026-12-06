@@ -1,0 +1,32 @@
+name: Import parser request
+description: Request support for an additional conversation export format.
+title: "parser: "
+body:
+  - type: markdown
+    attributes:
+      value: "Never upload an unredacted export. Describe its structure with a synthetic example or link to public format documentation."
+  - type: input
+    id: source
+    attributes:
+      label: Source and export format
+      description: Include the app name, export type, and format version if known.
+    validations:
+      required: true
+  - type: textarea
+    id: structure
+    attributes:
+      label: Synthetic structure example
+      description: Replace names, messages, identifiers, and timestamps with fictional values.
+      render: json
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected import result
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Lake version or commit
